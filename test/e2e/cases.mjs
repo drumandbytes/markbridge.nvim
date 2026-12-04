@@ -318,7 +318,7 @@ add('html: edit link and image attributes, insert an image', (b, ok) => html(b, 
   const dbl = await until(() => b.eval(() => !document.getElementById('ap').hidden), 2500);
   ok('double click on a link opens its popover (synthetic double clicks are unreliable on Firefox and Linux Chromium: the menu path is tested instead)', dbl || b.name === 'firefox' || process.platform === 'linux');
   if (!dbl) { // the same popover through the block menu
-    await hover(b, await frameRect(b, 'p', 2)); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
+    await hover(b, await frameRect(b, 'a')); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
     ok('the block menu lists the link', await clickText(b, '#fhnd .menu button', 'Edit link'));
     await until(() => b.eval(() => !document.getElementById('ap').hidden));
   }

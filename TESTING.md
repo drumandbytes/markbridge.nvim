@@ -16,7 +16,7 @@ files, the pane layout, the markdown source panel and the Safari editing switch.
 about 180 checks per browser. CI runs it for Chromium and Firefox on Linux as a separate `e2e` job that is not a required check; Safari and Brave stay local.
 
 ```sh
-npm i --no-save puppeteer-core
+npm ci
 npm run e2e                           # every browser that is installed
 npm run e2e -- firefox --only layout  # one browser, cases whose name contains "layout"
 ```

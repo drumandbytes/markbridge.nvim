@@ -54,7 +54,6 @@ jobs:
           neovim: true
           version: stable
       - run: npm ci
-      - run: npm i --no-save puppeteer-core
       - name: Browser end-to-end tests
         run: node test/e2e/run.mjs brave firefox
         env:
