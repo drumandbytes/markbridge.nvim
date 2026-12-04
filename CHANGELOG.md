@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/drumandbytes/markbridge.nvim/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* pane layout for HTML, markdown source panel, Safari editing switch, browser e2e suite ([#15](https://github.com/drumandbytes/markbridge.nvim/issues/15)) ([8175367](https://github.com/drumandbytes/markbridge.nvim/commit/8175367d48eca86658845d8a91b407b6e96fd14f))
+
 ## [0.4.0](https://github.com/drumandbytes/markbridge.nvim/compare/v0.3.0...v0.4.0) (2026-11-23)
 
 
