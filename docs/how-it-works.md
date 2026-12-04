@@ -55,14 +55,14 @@ WebKit delivers no events to a frame whose sandbox forbids scripts. In Safari th
 
 ## The protocol
 
-All requests except the static files need the session token in an `X-Token` header, and a `Host` of our own origin.
+All requests except the static files need the session token in an `X-Token` header, and a `Host` of our own origin. The page's own response sets an `HttpOnly`, `SameSite=Strict` cookie (`mb<port>=<token>`); images, stylesheets and fonts from the file's folder, which the preview frame fetches without being able to send a header, need that cookie instead.
 
 | Request | Does |
 | --- | --- |
 | `GET /` | The page (needs `?t=<token>`); the file name goes into `<title>` |
 | `GET /web/…`, `GET /vendor/…` | Static assets, whitelisted directories only |
 | `POST /open`, `POST /remote` | Open a local stylesheet as a hidden-window buffer; fetch a read-only copy of a remote one named in the page |
-| `GET /<image or css or font>` | Images, stylesheets and fonts from the previewed file's folder; a stylesheet open in nvim is served from the buffer, not the disk |
+| `GET /<image or css or font>` | With the cookie: images, stylesheets and fonts from the previewed file's folder; a stylesheet open in nvim is served from the buffer, not the disk |
 | `GET /state?tick=&id=&deps=` | The buffer (or `same`), plus filetype, theme, cursor line, `modified`, `disk_changed`; `deps` (comma-separated stylesheet paths) gets back a version per path that changes with the buffer or the file |
 | `POST /edit` | Replace `lines[s, e)` with `lines` if `tick`, buffer id and `old` still match; else 409 with the fresh state |
 | `POST /cursor` | Move the Neovim cursor to a line |

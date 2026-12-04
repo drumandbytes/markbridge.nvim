@@ -175,11 +175,15 @@ local function handle(client, req)
   end
   if req.method == 'GET' and req.path == '/' then
     if req.query:match 't=(%x+)' ~= S.token then return server.respond(client, '403 Forbidden', 'text/plain', 'forbidden') end
-    return server.page(client, S.name)
+    return server.page(client, S.name, ('mb%d=%s'):format(S.port, S.token))
   end
   if req.method == 'GET' and server.static(client, req.path) then return end
   if req.method == 'GET' and S.dir then
+    -- The preview frame fetches the file's images, stylesheets and fonts itself and can't send a header, so they
+    -- ride on a cookie set with the page. Another local user, or another website, doesn't have it.
+    local has_cookie = (req.cookie or ''):find(('mb%d=%s'):format(S.port, S.token), 1, true)
     local abs, ctype = server.resolve(S.dir, req.path)
+    if abs ~= nil and not has_cookie then return server.respond(client, '403 Forbidden', 'text/plain', 'forbidden') end
     if abs and ctype == 'text/css' then -- an open buffer wins over the file: stylesheets update as you type
       return vim.schedule(function()
         if not S then return end

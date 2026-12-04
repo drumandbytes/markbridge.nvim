@@ -90,6 +90,7 @@ function M.listen(st, on_request)
         path = path,
         query = query,
         token = head:lower():match '\r\nx%-token:%s*(%x+)',
+        cookie = head:match '\r\n[Cc]ookie:%s*([^\r\n]+)',
         host = head:lower():match '\r\nhost:%s*([^\r\n]+)',
         ctype = head:lower():match '\r\ncontent%-type:%s*([^\r\n;]+)',
         body = buf:sub(hend + 4, hend + 3 + len),
@@ -137,12 +138,12 @@ function M.image(client, dir, path, data)
 end
 
 -- The file's name goes into <title> here, so the tab is named before any script runs.
-function M.page(client, name)
+function M.page(client, name, cookie)
   local html = read(ROOT .. '/web/index.html')
   if not html then return respond(client, '404 Not Found', 'text/plain', 'web/index.html missing') end
   local esc = (name or ''):gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;')
   if esc ~= '' then html = html:gsub('<title>[^<]*</title>', function() return '<title>' .. esc .. ' · markbridge</title>' end, 1) end
-  respond(client, '200 OK', 'text/html; charset=utf-8', html, 'Content-Security-Policy: ' .. M.CSP .. '\r\nX-Frame-Options: DENY\r\n')
+  respond(client, '200 OK', 'text/html; charset=utf-8', html, 'Content-Security-Policy: ' .. M.CSP .. '\r\nX-Frame-Options: DENY\r\n' .. (cookie and ('Set-Cookie: %s; Path=/; HttpOnly; SameSite=Strict\r\n'):format(cookie) or ''))
 end
 
 M.respond, M.json = respond, json

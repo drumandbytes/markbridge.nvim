@@ -13,7 +13,7 @@ protection of unsaved buffers, and retargeting. Both run in CI.
 headless Neovim, and checks the buffer and the files on disk. It covers editing, the block
 menu, tables, lists, conflicts and Resolve, images, remote and local stylesheets, HTML
 files, the pane layout, the markdown source panel and the Safari editing switch. It runs
-about 180 checks per browser and is not part of CI (it needs browsers).
+about 180 checks per browser. CI runs it for Chromium and Firefox on Linux as a separate `e2e` job that is not a required check; Safari and Brave stay local.
 
 ```sh
 npm i --no-save puppeteer-core
@@ -37,8 +37,9 @@ from the release tarball), copies the repo in, and runs the unit tests, both Lua
 the browser suite (default: Chromium and Firefox). It needs Docker; on macOS, Colima works
 and `colima start --cpu 4` makes it much faster than the default single CPU.
 
-A rare miss in the file-watcher check (about 1 in 1000 in a container, never seen on macOS)
-comes from Neovim's own modification-time check on Linux, not from markbridge. The spec waits
+A rare miss in the file-watcher check (about 1 in 1000 in a container, 0 in 1500 runs on macOS)
+most likely comes from Neovim's own modification-time check on Linux, not from markbridge: a manual
+`:checktime` did not recover the missed change. The spec waits
 300 ms after its own `:write` to avoid it.
 
 ## By hand
