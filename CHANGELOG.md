@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/drumandbytes/markbridge.nvim/compare/v0.5.0...v0.5.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* require a cookie for the previewed folder's images, stylesheets and fonts ([#17](https://github.com/drumandbytes/markbridge.nvim/issues/17)) ([4bbdc8e](https://github.com/drumandbytes/markbridge.nvim/commit/4bbdc8e8fe1beabc71ac8dc5eb57bfc74847c5f0))
+
 ## [0.5.0](https://github.com/drumandbytes/markbridge.nvim/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
