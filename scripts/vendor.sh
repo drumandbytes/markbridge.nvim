@@ -6,6 +6,8 @@ cd "$(dirname "$0")/../vendor"
 
 MARKDOWN_IT=14.1.0
 EMOJI=3.0.0
+FOOTNOTE=4.0.0
+DEFLIST=4.0.0
 KATEX=0.16.22
 HLJS=11.11.1
 MERMAID=11.4.1
@@ -16,6 +18,8 @@ get() { curl -fsSL "$1" -o "$2"; }
 mkdir -p katex/fonts highlight
 get "$CDN/markdown-it@$MARKDOWN_IT/dist/markdown-it.min.js" markdown-it.min.js
 get "$CDN/markdown-it-emoji@$EMOJI/dist/markdown-it-emoji.min.js" markdown-it-emoji.min.js
+get "$CDN/markdown-it-footnote@$FOOTNOTE/dist/markdown-it-footnote.min.js" markdown-it-footnote.min.js
+get "$CDN/markdown-it-deflist@$DEFLIST/dist/markdown-it-deflist.min.js" markdown-it-deflist.min.js
 get "$CDN/katex@$KATEX/dist/katex.min.js" katex/katex.min.js
 get "$CDN/katex@$KATEX/dist/katex.min.css" katex/katex.min.css
 for f in $(grep -o 'fonts/[A-Za-z_0-9-]*\.woff2' katex/katex.min.css | sort -u); do

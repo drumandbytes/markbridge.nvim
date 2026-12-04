@@ -3,13 +3,15 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const markdownit = require('../vendor/markdown-it.min.js');
 const emoji = require('../vendor/markdown-it-emoji.min.js');
+const footnote = require('../vendor/markdown-it-footnote.min.js');
+const deflist = require('../vendor/markdown-it-deflist.min.js');
 const katex = require('../vendor/katex/katex.min.js');
 const C = require('../web/core.js');
 
 function setup(src) {
   const lines = src.split('\n');
   const md = markdownit({ html: true });
-  C.install(md, { emoji: emoji.full || emoji, katex });
+  C.install(md, { emoji: emoji.full || emoji, katex, footnote, deflist });
   const fm = C.frontmatterEnd(lines);
   const html = md.render(lines.map((l, i) => (i < fm ? '' : l)).join('\n'));
   const dom = new JSDOM(`<body><div id="r">${html}</div></body>`);
@@ -54,15 +56,33 @@ for (const [name, src] of Object.entries(CANON)) {
   });
 }
 
-test('unsafe constructs stay read-only', () => {
-  for (const src of ['see [a][ref]\n\n[ref]: http://x', 'foot[^1]\n\n[^1]: n', 'a <https://x.io> b']) {
-    const { blocks } = setup(src);
-    assert.equal(blocks.filter(b => b.k === 'p').length, 0, src);
+test('inline footnotes and definitions stay read-only; footnote bodies and definition lists too', () => {
+  for (const src of ['inline^[note] here', 'Term\n:   Definition']) {
+    assert.equal(setup(src).blocks.filter(b => b.k === 'p').length, 0, src);
   }
+  const fn = setup('text[^1]\n\n[^1]: the note');
+  assert.deepEqual(fn.blocks.map(b => b.k), ['p']);
 });
 
-test('setext headings and indented code are not editable', () => {
-  assert.equal(setup('Setext\n======\n\n    indented').blocks.length, 0);
+test('setext headings keep their underline; indented code edits as raw source', () => {
+  const h = setup('Title\n=====\n\nafter');
+  const b = h.blocks.find(x => x.k === 'hs');
+  assert.ok(b);
+  b.el.textContent = 'New';
+  assert.deepEqual(C.build(b.el, h.lines, 'hs'), ['New', '=====']);
+  const c = setup('    a\n\n    b');
+  const old = c.lines;
+  assert.equal(C.rawBody(old), 'a\n\nb');
+  assert.deepEqual(C.buildRaw(old, 'x\n\ny'), ['    x', '', '    y']);
+});
+
+test('reference links, autolinks, reference images and footnote refs round trip untouched', () => {
+  for (const src of ['see [a][ref] and [ref] ok\n\n[ref]: http://x', 'go <https://x.io/a?b=1> now', '![img][r] here\n\n[r]: p.png', 'text[^1] more\n\n[^1]: n']) {
+    const { lines, blocks } = setup(src);
+    const p = blocks.find(b => b.k === 'p');
+    assert.ok(p, src);
+    assert.deepEqual(C.build(p.el, lines, 'p'), lines.slice(...C.ownSpan(p.el, lines)), src);
+  }
 });
 
 test('editing a paragraph keeps soft wraps and rewrites changed text', () => {
@@ -162,13 +182,13 @@ test('fenced code and mermaid are editable raw blocks, display math too', () => 
   assert.deepEqual(C.buildRaw(old, ''), ['```js', '```']);
 });
 
-test('fences inside lists and quotes keep their prefix; unclosed and indented code stay read-only', () => {
+test('fences inside lists and quotes keep their prefix; unclosed fences stay read-only', () => {
   const q = setup('> ```\n> a\n> ```');
   const f = q.blocks.find(b => b.k === 'fence');
   assert.ok(f);
   assert.deepEqual(C.buildRaw(q.lines, 'b'), ['> ```', '> b', '> ```']);
   assert.equal(setup('```\nopen forever').blocks.length, 0);
-  assert.equal(setup('    indented\n').blocks.length, 0);
+  assert.deepEqual(setup('    indented\n').blocks.map(b => b.k), ['icode']);
 });
 
 test('convert paragraph to heading, list, and back out of a list', () => {
@@ -243,4 +263,97 @@ test('findBlock re-locates an edited block after nvim moved it', () => {
   assert.equal(C.findBlock(ls, ['para'], 2), 3, 'nearest of several');
   assert.equal(C.findBlock(ls, ['# T', ''], 0), 1);
   assert.equal(C.findBlock(ls, ['gone'], 0), -1);
+});
+
+test('loose lists: paragraphs edit, and the first one nests or converts its item', () => {
+  const { lines, blocks } = setup('- a\n\n  more\n\n- b\n\n  more b');
+  const p = blocks.find(b => b.k === 'p' && b.el.textContent === 'b').el;
+  const li = C.looseItem(p);
+  assert.ok(li);
+  assert.deepEqual(C.indentItem(li, lines, 1).lines, ['  - b', '', '    more b']);
+  assert.equal(C.convertBlock(p, lines, 'p', 'ol').lines[4], '2. b');
+  assert.equal(C.looseItem(blocks.find(b => b.el.textContent === 'more').el), null);
+});
+
+test('html source map: ranges, implied tags, comments, raw text', () => {
+  const src = '<!-- <p>no</p> -->\n<style>p::after{content:"</p>"}</style>\n<p class="a>b">one <b>two</b></p>\n<ul><li>x<li>y</ul>\n<br><img src=x>';
+  const { els, aug } = C.scanHtml(src);
+  const p = els.find(e => e.tag === 'p');
+  assert.equal(src.slice(p.openEnd, p.closeS), 'one <b>two</b>');
+  assert.equal(els.filter(e => e.tag === 'p').length, 1, 'comment is skipped');
+  const lis = els.filter(e => e.tag === 'li');
+  assert.ok(lis.every(l => l.closeS === undefined), 'implied end tags give no range');
+  assert.equal(els.find(e => e.tag === 'style').closeS > 0, true);
+  assert.equal(aug.replace(/ data-mb="\d+"/g, ''), src, 'augmenting only adds attributes');
+  assert.equal((aug.match(/data-mb=/g) || []).length, els.length);
+});
+
+test('html editing: only text with inline markup is editable; edits change only that element', () => {
+  const src = '<div>\n<h1>Title</h1>\n<p>Hello <b>there</b></p>\n<div><p>deep</p>block</div>\n<ul><li>one</li></ul>\n</div>';
+  const { els, aug } = C.scanHtml(src);
+  const dom = new JSDOM(aug).window.document;
+  const ok = [...dom.querySelectorAll('[data-mb]')].filter(e => C.htmlEditable(e, els)).map(e => e.localName);
+  assert.deepEqual(ok, ['h1', 'p', 'p', 'li']);
+  const h1 = dom.querySelector('h1');
+  h1.textContent = 'New & <title>';
+  const info = els[+h1.dataset.mb];
+  const inner = C.htmlInner(h1, src.slice(info.openEnd, info.closeS));
+  assert.equal(inner, 'New &amp; &lt;title&gt;');
+  const ns = C.spliceInner(src, info, inner);
+  assert.equal(ns, src.replace('Title', 'New &amp; &lt;title&gt;'));
+  const d = C.diffLines(src.split('\n'), ns.split('\n'));
+  assert.deepEqual([d.s, d.e], [1, 2]);
+  assert.equal(C.diffLines(['a'], ['a']), null);
+  assert.equal(C.lineOf(src, src.indexOf('<p>')), 2);
+});
+
+test('indented code inside a list item edits with the item\'s indent; in a quote it stays read-only', () => {
+  const { lines, blocks } = setup('- item\n\n      code a\n      code b');
+  const b = blocks.find(x => x.k === 'icode');
+  assert.ok(b, 'nested indented code is editable');
+  const base = C.indentBase(b.el, lines), [s, e] = C.span(b.el, lines), old = lines.slice(s, e);
+  assert.equal(base, 2);
+  assert.equal(C.rawBody(old, base), 'code a\ncode b');
+  assert.deepEqual(C.buildRaw(old, 'x\n  y', base), ['      x', '        y']);
+  assert.equal(setup('> a\n>\n>     code').blocks.filter(x => x.k === 'icode').length, 0);
+});
+
+test('html attributes: set, add and remove keep everything else', () => {
+  const src = '<p>x</p><a title=" href=no" href=\'a&b\' class=k>go</a><img src="a.png" />';
+  const { els } = C.scanHtml(src);
+  const a = els.find(e => e.tag === 'a'), img = els.find(e => e.tag === 'img');
+  assert.equal(C.setAttr(src, a, 'href', 'x"y&z'), src.replace("href='a&b'", 'href="x&quot;y&amp;z"'));
+  assert.equal(C.setAttr(src, a, 'target', '_blank'), src.replace('class=k>', 'class=k target="_blank">'));
+  assert.equal(C.setAttr(src, a, 'class', null), src.replace(' class=k', ''));
+  assert.equal(C.setAttr(src, img, 'alt', 'A'), src.replace('src="a.png" />', 'src="a.png" alt="A" />'));
+  assert.equal(img.e, img.openEnd, 'void elements have an end');
+});
+
+test('html blocks: insert after with indent, remove whole lines, swap, blank row', () => {
+  const src = '<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>';
+  const { els } = C.scanHtml(src);
+  const [a, b] = els.filter(e => e.tag === 'li');
+  const ins = C.insertAfter(src, a.e, '<li></li>', a.s);
+  assert.equal(ins.src, '<ul>\n  <li>a</li>\n  <li></li>\n  <li>b</li>\n</ul>');
+  assert.equal(ins.src.slice(ins.at, ins.at + 9), '<li></li>');
+  assert.equal(C.removeRange(src, a.s, a.e), '<ul>\n  <li>b</li>\n</ul>');
+  assert.equal(C.swapRanges(src, a, b), '<ul>\n  <li>b</li>\n  <li>a</li>\n</ul>');
+  assert.equal(C.blankRow('<tr><th class="c">A <b>x</b></th><td>2</td></tr>'), '<tr><th class="c"></th><td></td></tr>');
+});
+
+test('html tables: add and delete a column in every row, refuse merged cells', () => {
+  const src = '<table>\n<tr><th>a</th><th>b</th></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>';
+  const { els } = C.scanHtml(src);
+  const ti = els.findIndex(e => e.tag === 'table');
+  assert.equal(C.tableColumn(src, els, ti, 0, 'add'), '<table>\n<tr><th>a</th><th></th><th>b</th></tr>\n<tr><td>1</td><td></td><td>2</td></tr>\n</table>');
+  assert.equal(C.tableColumn(src, els, ti, 1, 'del'), '<table>\n<tr><th>a</th></tr>\n<tr><td>1</td></tr>\n</table>');
+  const m = '<table><tr><td colspan=2>x</td></tr></table>', me = C.scanHtml(m).els;
+  assert.equal(C.tableColumn(m, me, 0, 0, 'add'), null);
+});
+
+test('empty table cells and list items are editable hosts', () => {
+  const { els, aug } = C.scanHtml('<table><tr><td></td><td>x</td></tr></table><ul><li></li></ul><p></p>');
+  const dom = new JSDOM(aug).window.document;
+  const ok = [...dom.querySelectorAll('[data-mb]')].filter(e => C.htmlEditable(e, els)).map(e => e.localName);
+  assert.deepEqual(ok, ['td', 'td', 'li']);
 });

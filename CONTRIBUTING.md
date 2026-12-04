@@ -15,14 +15,15 @@ nvim --headless -u NONE -l test/server_spec.lua   # the server against a real bu
 
 To try changes, add the checkout to your runtime path (`vim.opt.rtp:prepend('/path/to/markbridge.nvim')`), open [`examples/demo.md`](examples/demo.md) and run `:Markbridge`. Reload the page after editing files under `web/`; restart the preview after editing Lua.
 
-`TESTING.md` lists what to check by hand in a real browser (Chromium, Firefox, Safari): `contenteditable` behaves differently per engine and isn't fully testable under jsdom.
+`contenteditable` behaves differently per engine and isn't fully testable under jsdom, so `npm run e2e` drives real browsers (Chromium, Firefox, Safari) against a real headless Neovim, and `test/e2e/docker.sh` runs it on Linux. Run it after changing anything under `web/`. [`TESTING.md`](TESTING.md) has the setup (puppeteer-core, Firefox, Safari's one-time `safaridriver --enable`) and the short checklist that is still done by hand.
 
 ## Guidelines
 
 - Keep it lean: no runtime dependencies, no build step. Browser libraries live in `vendor/` and are fetched by `scripts/vendor.sh` at pinned versions (`vendor/SHA256SUMS` is checked in CI); see [THIRD_PARTY.md](THIRD_PARTY.md).
-- Block conversion logic belongs in `web/core.js` with a test; the network and UI in `web/app.js`.
+- Block conversion logic belongs in `web/core.js` with a test; the network and UI in `web/app.js`; pane and tab behaviour in `web/layout.js`, which must not know about markbridge.
 - Anything that changes the buffer must go through the server's `/edit` (or `/resolve`) so ticks and undo stay correct.
 - Never loosen the request checks (token, `Host`, size limits) without a reason in the PR.
+- A change to the page gets an e2e case in `test/e2e/` (`cases.mjs` or `more.mjs`) that fails without it.
 - Update `README.md`, `doc/markbridge.txt` and `TESTING.md` with user-visible changes.
 
 ## Screenshots

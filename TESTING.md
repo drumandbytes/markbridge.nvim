@@ -1,12 +1,50 @@
 # Testing
 
-Automated (CI): `npm test` covers the markdown/DOM conversion (unedited round trips for
+## Automated
+
+`npm test` covers the markdown/DOM conversion (unedited round trips for
 every supported construct, edits, escaping, tables, quotes, lists, tasks, emoji, math) and
 `test/server_spec.lua` covers auth, state, edits, conflicts, undo, file-watcher reload,
-protection of unsaved buffers, and retargeting.
+protection of unsaved buffers, and retargeting. Both run in CI.
 
-`contenteditable` behaves differently per browser and can't be fully driven by jsdom, so
-before a release run this checklist in Chrome, Safari and Firefox against a sample file
+### Browsers
+
+`npm run e2e` drives real browsers with real mouse and keyboard input against a real
+headless Neovim, and checks the buffer and the files on disk. It covers editing, the block
+menu, tables, lists, conflicts and Resolve, images, remote and local stylesheets, HTML
+files, the pane layout, the markdown source panel and the Safari editing switch. It runs
+about 180 checks per browser and is not part of CI (it needs browsers).
+
+```sh
+npm i --no-save puppeteer-core
+npm run e2e                           # every browser that is installed
+npm run e2e -- firefox --only layout  # one browser, cases whose name contains "layout"
+```
+
+- **Chromium:** Brave or Chrome is found in the usual places; set `BRAVE` to point at another.
+- **Firefox:** set `FIREFOX` to a binary, or install a throwaway one and set `FIREFOX_DIR`:
+  `npx @puppeteer/browsers install firefox@stable --path DIR`.
+- **Safari:** run `sudo safaridriver --enable` once and tick *Allow remote automation* in
+  Safari's Develop menu. Quit Safari and `pkill safaridriver` before a run if a previous
+  one was interrupted: a stale session loses localStorage and fails the "remembered" cases.
+- `E2E_SLOW=3` multiplies every wait for a slow machine. `E2E_DEBUG=1` shows Neovim's output.
+  `--shots DIR` saves a screenshot per case.
+
+### Linux
+
+`test/e2e/docker.sh [browser ...]` builds an image (Debian, Chromium, Firefox ESR, Neovim
+from the release tarball), copies the repo in, and runs the unit tests, both Lua specs and
+the browser suite (default: Chromium and Firefox). It needs Docker; on macOS, Colima works
+and `colima start --cpu 4` makes it much faster than the default single CPU.
+
+A rare miss in the file-watcher check (about 1 in 1000 in a container, never seen on macOS)
+comes from Neovim's own modification-time check on Linux, not from markbridge. The spec waits
+300 ms after its own `:write` to avoid it.
+
+## By hand
+
+`contenteditable` behaves differently per browser, so before a release run this checklist
+in Chrome, Safari and Firefox against a sample file
 with a heading, a two-line paragraph, a list with a task item, a blockquote, a table, a
 mermaid block and some math:
 
@@ -27,8 +65,13 @@ mermaid block and some math:
 - [ ] Paste a screenshot into a paragraph: file appears under assets/, image shows, markdown link written
 - [ ] Click a block: the nvim cursor moves to its first line
 - [ ] Clicking a checkbox toggles `[ ]` / `[x]`
+- [ ] HTML file (`:Markbridge` on an .html buffer with a linked local stylesheet, an `@import`, and an https stylesheet): text edits in the preview reach the source and leave other lines alone; Enter makes `<br>`; paste is plain; CSS tabs appear, edits there restyle the preview; edit the CSS in nvim (unsaved) and the preview follows; the remote tab is locked and *Load a read-only copy* works; Save writes both files
+- [ ] A raw `<img onerror=…>` or `javascript:` link in a markdown paragraph does nothing (check the console for a CSP message)
 - [ ] IME composition (for example Japanese or Chinese input) does not split or commit mid-composition
 - [ ] Backspace at the start and end of a block does not merge or delete neighbours
 - [ ] Edit in nvim while the page is open: the page follows; edit on the page and in nvim at once: the page reports "nvim changed first"
 - [ ] `:checktime` flow: change the file from another process; the page updates. Repeat with unsaved nvim edits: nvim keeps them and the page shows a notice
 - [ ] Restart nvim with the page open: the page says it is reconnecting, then stopped
+- [ ] HTML view panes: drag the source tab to an edge of the preview (splits), to another pane's tab bar (moves), drag a divider, hide and show the source, reset; reload keeps the layout
+- [ ] Markdown source panel: beside, under, hide, resize by dragging the edge, double-click resets; typing in it reaches nvim and the page re-renders
+- [ ] Safari: the rendered HTML page is read-only with a note by default; the pencil button allows editing, survives a reload, and a `<script>` in the page still does nothing
