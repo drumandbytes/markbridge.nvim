@@ -3,7 +3,8 @@
   "private": true,
   "description": "Dev tooling only: the plugin itself has no runtime dependencies.",
   "scripts": {
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "e2e": "node test/e2e/run.mjs"
   },
   "devDependencies": {
     "jsdom": "31.0.1"

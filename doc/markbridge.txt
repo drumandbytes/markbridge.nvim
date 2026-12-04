@@ -6,8 +6,10 @@ CONTENTS                                                    *markbridge-contents
   1. Usage ............................ |markbridge-usage|
   2. Configuration .................... |markbridge-config|
   3. Editing in the browser ........... |markbridge-editing|
-  4. Syncing .......................... |markbridge-sync|
-  5. Security ......................... |markbridge-security|
+  4. Panes and the source panel ....... |markbridge-panes|
+  5. Syncing .......................... |markbridge-sync|
+  6. Safari ........................... |markbridge-safari|
+  7. Security ......................... |markbridge-security|
 
 ==============================================================================
 1. USAGE                                                      *markbridge-usage*
@@ -16,7 +18,7 @@ CONTENTS                                                    *markbridge-contents
 :Markbridge [{sub}]
     {sub} is one of: >
         toggle   start, or stop when running (default)
-        start    start for the current markdown buffer, or retarget to it
+        start    start for the current markdown or html buffer, or retarget to it
         stop     stop the server
         url      print the URL (it contains a per-session token)
         status   running or stopped
@@ -34,22 +36,26 @@ Health: `:checkhealth markbridge`
     require('markbridge').setup {
       port = 6274,         -- preferred port; a free one is used if it is busy (0 = always a free one)
       open = true,         -- open the browser on start; or a function(url)
+      remote_css = 'ask',  -- remote stylesheets of an HTML page: 'ask', 'auto' or 'never'
       follow = true,       -- retarget when you enter another markdown buffer
       scroll_sync = true,  -- scroll the page to the block under the cursor
       watch = true,        -- reload the buffer when the file changes on disk
       friendly_url = true, -- http://markbridge.localhost:<port>; false = 127.0.0.1
       theme = 'auto',      -- 'auto' (follow the OS), 'light' or 'dark'
       images_dir = 'assets', -- where pasted images go, relative to the file
+      safari_edit = false, -- let Safari edit the rendered HTML page (see |markbridge-safari|)
     }
 <
 
 ==============================================================================
 3. EDITING IN THE BROWSER                                   *markbridge-editing*
 
-Editable: paragraphs, `#` headings, list items, task items, table cells, also
-inside block quotes and lists. Read-only: code blocks, mermaid, display math,
-HTML blocks, setext headings, frontmatter, and paragraphs holding reference
-links, footnotes or autolinks.
+Editable: paragraphs, headings (also setext), list items (also in loose lists),
+task items, table cells, also inside block quotes and lists; fenced, indented
+and mermaid code, display math and top-level HTML blocks as source. Read-only:
+definition lists, footnote definitions, inline footnotes, nested HTML blocks.
+HTML files: the rendered page is editable in place (text with inline markup),
+next to the source and the linked stylesheets, which open as tabs.
 
 Enter splits a block at the caret, or opens an empty block below when the caret
 is at the end (paragraph, list item). In a table cell Enter and Tab move between
@@ -73,7 +79,21 @@ Soft-wrapped lines are kept, emphasis normalises to `*x*` / `**x**`, some
 characters are escaped, and tables are re-padded (alignment is kept).
 
 ==============================================================================
-4. SYNCING                                                      *markbridge-sync*
+4. PANES AND THE SOURCE PANEL                                  *markbridge-panes*
+
+An HTML file opens as tabs: the preview, the source and every linked local
+stylesheet. Drag a tab onto another pane's tab bar to move it, or onto a pane's
+edge to split it (left or right: side by side, top or bottom: stacked). Splits
+nest. Drag the line between panes to resize. Buttons in the top bar put the
+source beside or under the page, hide or show it, or reset the layout. The
+layout is remembered in the browser.
+
+Markdown has a source panel: the raw text of the buffer beside or under the
+page, hidden until asked for with the top bar buttons. Drag its edge to resize
+it, double-click the edge to reset. Typing in it edits the buffer.
+
+==============================================================================
+5. SYNCING                                                      *markbridge-sync*
 
 An edit made on a stale page is re-applied where its block now is; if nvim changed
 that block too, a dialog shows both versions and you choose. If the file changed on
@@ -86,10 +106,26 @@ With `watch`, a change to the file on disk runs |:checktime|: an unmodified
 buffer reloads, a modified one is never touched and the page shows a notice.
 
 ==============================================================================
-5. SECURITY                                                *markbridge-security*
+6. SAFARI                                                      *markbridge-safari*
 
-The server listens on 127.0.0.1 only (port 6274 by default, a free one if busy). Requests need a random per-session token
-(an `X-Token` header; the page URL carries it). It stops with `:Markbridge
-stop`, when the previewed buffer is closed, or when Neovim exits.
+Safari delivers no events to a frame that has scripts turned off, so the
+rendered HTML page is read-only there by default (edit the source tab, or use
+another browser). Markdown is not affected. A pencil button in the top bar,
+shown only in Safari and remembered, or `safari_edit = true` allows editing:
+the frame then gets `allow-scripts`, and a Content-Security-Policy placed first
+in the document blocks every script, inline handler and eval. Scripts in the
+HTML still cannot run. Keep the default when you open untrusted HTML in Safari.
+
+==============================================================================
+7. SECURITY                                                *markbridge-security*
+
+The server listens on 127.0.0.1 only (port 6274 by default, a free one if busy).
+Requests that read or write the buffer need a random per-session token (an
+`X-Token` header; the page URL carries it) and our own Host. Images,
+stylesheets and fonts from the previewed file's folder are served without the
+token, because the preview frame fetches them: other websites cannot read them,
+but another local user who can reach the port can. With `remote_css = 'auto'`
+curl does not follow redirects. The server stops with `:Markbridge stop`, when
+the previewed buffer is closed, or when Neovim exits.
 
  vim:tw=78:ts=8:ft=help:norl:
