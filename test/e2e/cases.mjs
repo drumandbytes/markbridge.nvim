@@ -318,7 +318,7 @@ add('html: edit link and image attributes, insert an image', (b, ok) => html(b, 
   const dbl = await until(() => b.eval(() => !document.getElementById('ap').hidden), 2500);
   ok('double click on a link opens its popover (synthetic double clicks are unreliable on Firefox and Linux Chromium: the menu path is tested instead)', dbl || b.name === 'firefox' || process.platform === 'linux');
   if (!dbl) { // the same popover through the block menu
-    await hover(b, await frameRect(b, 'p', 2)); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
+    await hover(b, await frameRect(b, 'a')); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
     ok('the block menu lists the link', await clickText(b, '#fhnd .menu button', 'Edit link'));
     await until(() => b.eval(() => !document.getElementById('ap').hidden));
   }
@@ -326,6 +326,7 @@ add('html: edit link and image attributes, insert an image', (b, ok) => html(b, 
   await b.eval(() => [...document.querySelectorAll('#ap .row button')].find(x => x.textContent === 'Apply').click());
   ok('href is set with & escaped, an emptied title is removed, other markup stays',
     await until(() => hline(fx, /the link/) === '<p>See <a href="https://new.example/x?a=1&amp;b=2">the link</a> now.</p>'), hline(fx, /the link/));
+  await until(() => b.eval(() => !!document.querySelector('#file iframe')?.contentDocument?.querySelector('h1'))); // the frame reloads after an edit
   await hover(b, await frameRect(b, 'h1')); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
   await clickText(b, '#fhnd .menu button', 'Insert image below');
   await until(() => b.eval(() => !document.getElementById('ap').hidden));

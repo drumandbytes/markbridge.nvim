@@ -1,5 +1,5 @@
 // Real-browser end-to-end tests: node test/e2e/run.mjs [brave] [firefox] [safari] [--only <text>] [--shots <dir>]
-// Needs puppeteer-core (`npm i --no-save puppeteer-core`), nvim on PATH, and the browsers to test. A browser that is not
+// Needs puppeteer-core (a devDependency: `npm ci`), nvim on PATH, and the browsers to test. A browser that is not
 // installed is skipped. See TESTING.md for the BRAVE and FIREFOX variables and the Safari setup.
 import { launch, available } from './driver.mjs';
 import { cases } from './cases.mjs';

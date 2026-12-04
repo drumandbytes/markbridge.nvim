@@ -28,8 +28,10 @@ local port, token = url:match ':(%d+)/%?t=(%x+)'
 check('url has port and token', port and token)
 check('token is 32 hex chars', token and #token == 32)
 
-local function http(method, path, body, tok)
+local function cookie() return ('Cookie: mb%s=%s'):format(port, token) end -- what the page sets; images, stylesheets and fonts need it
+local function http(method, path, body, tok, with_cookie)
   local cmd = { 'curl', '-s', '-m', '5', '-X', method, '-w', '\n%{http_code}' }
+  if with_cookie then vim.list_extend(cmd, { '-H', cookie() }) end
   if tok ~= false then vim.list_extend(cmd, { '-H', 'X-Token: ' .. (tok or token) }) end
   if body then vim.list_extend(cmd, { '-d', vim.json.encode(body) }) end
   cmd[#cmd + 1] = ('http://127.0.0.1:%s%s'):format(port, path)
@@ -82,7 +84,7 @@ check('one undo reverts one edit', vim.api.nvim_buf_get_lines(buf, 0, 1, false)[
 
 -- unmodified buffer reloads from disk
 vim.cmd 'silent! write'
-vim.wait(300) -- an external write within a few ms of our own :write can share its mtime (coarse on Linux), so nvim sees no change; ~1 in 1000 in Docker, never seen on macOS
+vim.wait(300) -- an external write within a few ms of our own :write can share its mtime (coarse on Linux), so nvim sees no change; ~1 in 1000 in Docker, 0 in 1500 on macOS
 vim.fn.writefile({ '# Changed on disk', '', 'x' }, tmp)
 check('disk change reloads buffer', wait(function() return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == '# Changed on disk' end), vim.api.nvim_buf_get_lines(buf, 0, -1, false))
 
@@ -164,7 +166,9 @@ mb.config.images_dir = 'pics'
 local out2 = raw({ 'curl', '-s', '-X', 'POST', '-H', 'X-Token: ' .. token, '-H', 'Content-Type: image/png', '--data-binary', '@' .. png, 'http://127.0.0.1:' .. port .. '/image' })
 mb.config.images_dir = 'assets'
 check('images_dir chooses the folder', (vim.json.decode(out2).path or ''):match '^pics/pasted%-')
-check('saved image is served', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '200')
+check('saved image is served', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-H', cookie(), 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '200')
+check('saved image needs the cookie', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '403')
+check('a wrong cookie is refused', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-H', 'Cookie: mb' .. port .. '=deadbeef', 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '403')
 check('non-image type refused', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'X-Token: ' .. token, '-H', 'Content-Type: text/html', '-d', 'x', 'http://127.0.0.1:' .. port .. '/image' }) == '400')
 vim.fn.writefile({ 'secret' }, vim.fn.tempname() .. '.png')
 check('image outside the folder not served', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--path-as-is', 'http://127.0.0.1:' .. port .. '/../../etc/hosts.png' }) ~= '200')
@@ -284,10 +288,11 @@ code, st = http('GET', '/state?tick=-1&id=-1&deps=a.css,nope.css,..%2Fx.css')
 check('html buffer is previewed', code == 200 and st.ft == 'html' and #st.lines == 2, st)
 check('dep versions for existing files only', st.deps and st.deps['a.css'] and not st.deps['nope.css'] and not st.deps['../x.css'], st.deps)
 local v1 = st.deps['a.css']
-code, st = http('GET', '/a.css', nil, false)
+check('stylesheet needs the cookie', http('GET', '/a.css', nil, false) == 403)
+code, st = http('GET', '/a.css', nil, false, true)
 check('stylesheet served from disk', code == 200 and st:find 'red', st)
 vim.fn.writefile({ 'secret' }, vim.fs.dirname(dir) .. '/outside.css')
-check('stylesheet traversal blocked', http('GET', '/%2e%2e/outside.css', nil, false) == 404, http('GET', '/%2e%2e/outside.css', nil, false))
+check('stylesheet traversal blocked', http('GET', '/%2e%2e/outside.css', nil, false, true) == 404, http('GET', '/%2e%2e/outside.css', nil, false, true))
 vim.fn.delete(vim.fs.dirname(dir) .. '/outside.css')
 -- stylesheets opened through the page
 code, st = http('POST', '/open', { path = 'a.css' })
@@ -304,14 +309,14 @@ check('save the stylesheet buffer', code == 200 and vim.fn.readfile(dir .. '/a.c
 
 vim.cmd.edit(dir .. '/a.css')
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'p { color: blue }' })
-code, st = http('GET', '/a.css', nil, false)
+code, st = http('GET', '/a.css', nil, false, true)
 check('open buffer wins over the file', code == 200 and st:find 'blue' and not st:find 'red', st)
 code, st = http('GET', '/state?tick=-1&id=-1&deps=a.css')
 check('dep version moves with buffer edits', st.deps['a.css'] ~= v1, { v1, st.deps })
 vim.cmd 'bwipeout!'
 vim.fn.writefile({ 'p { color: red }', '@import "b.css";', "@import url('b.css');", '@import "https://x.test/y.css";' }, dir .. '/imp.css')
 vim.fn.writefile({ 'i { top: 0 }' }, dir .. '/b.css')
-code, st = http('GET', '/imp.css', nil, false)
+code, st = http('GET', '/imp.css', nil, false, true)
 check('local @imports are versioned, remote ones left alone', code == 200 and select(2, st:gsub('b%.css%?v=%d', '')) == 2 and st:find('"https://x.test/y.css"', 1, true), st)
 check('the css on disk is not rewritten', vim.fn.readfile(dir .. '/imp.css')[2] == '@import "b.css";')
 

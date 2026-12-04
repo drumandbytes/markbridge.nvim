@@ -122,9 +122,9 @@ HTML still cannot run. Keep the default when you open untrusted HTML in Safari.
 The server listens on 127.0.0.1 only (port 6274 by default, a free one if busy).
 Requests that read or write the buffer need a random per-session token (an
 `X-Token` header; the page URL carries it) and our own Host. Images,
-stylesheets and fonts from the previewed file's folder are served without the
-token, because the preview frame fetches them: other websites cannot read them,
-but another local user who can reach the port can. With `remote_css = 'auto'`
+stylesheets and fonts from the previewed file's folder need a cookie that the
+page sets when it loads, because the preview frame fetches them and cannot send
+the header. With `remote_css = 'auto'`
 curl does not follow redirects. The server stops with `:Markbridge stop`, when
 the previewed buffer is closed, or when Neovim exits.
 
