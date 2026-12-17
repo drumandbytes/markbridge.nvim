@@ -70,12 +70,18 @@ export const until = async (fn, ms = 5000) => { ms *= SLOW; const t = Date.now()
 
 // ---- helpers over the driver -------------------------------------------------------------------
 export const rect = (b, sel) => b.eval(s => { const e = document.querySelector(s); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel);
-export const frameRect = (b, sel, nth = 0) => b.eval((s, n) => {
-  const f = document.querySelector('#file iframe'), fr = f.getBoundingClientRect();
-  const e = f.contentDocument.querySelectorAll(s)[n]; e.scrollIntoView({ block: 'center' });
-  const r = e.getBoundingClientRect();
-  return { x: fr.left + r.left, y: fr.top + r.top, w: r.width, h: r.height };
-}, sel, nth);
+// The frame reloads after an edit; retry until the element exists in the new document.
+export const frameRect = async (b, sel, nth = 0) => {
+  const r = await until(() => b.eval((s, n) => {
+    const f = document.querySelector('#file iframe'), fr = f.getBoundingClientRect();
+    const e = f.contentDocument.querySelectorAll(s)[n]; if (!e) return null;
+    e.scrollIntoView({ block: 'center' });
+    const r = e.getBoundingClientRect();
+    return { x: fr.left + r.left, y: fr.top + r.top, w: r.width, h: r.height };
+  }, sel, nth));
+  if (!r) throw new Error(`frameRect: no ${sel}[${nth}] in the preview frame`);
+  return r;
+};
 export const clickEnd = async (b, r) => { await b.click(r.x + r.w - 4, r.y + r.h / 2); await b.press('End'); };
 export const toEnd = b => b.eval(() => { const t = document.querySelector('#file textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
 export const hover = async (b, r) => { await b.move(r.x + r.w / 2 - 3, r.y + r.h / 2 - 3); await b.move(r.x + r.w / 2, r.y + r.h / 2); await sleep(150); };
