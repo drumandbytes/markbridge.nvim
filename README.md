@@ -95,6 +95,30 @@ A mapping to start it:
 vim.keymap.set('n', '<leader>mp', '<Cmd>Markbridge toggle<CR>', { desc = 'Markdown browser preview' })
 ```
 
+## Preview inside Rex
+
+To open the page in a pane of the [Rex](https://www.superlogical.com/rex) terminal instead of your browser, install [rexweb](https://github.com/acoyfellow/rexweb), a third-party, macOS-only browser pane, and point `open` at it. Outside Rex this still opens your browser.
+
+```lua
+require('markbridge').setup {
+  open = function(url)
+    if vim.env.REX_BLOCK and vim.fn.executable 'rexweb' == 1 then
+      vim.system { 'rexweb', 'open', url }
+    else
+      vim.ui.open(url)
+    end
+  end,
+}
+```
+
+Each start opens a new pane; close the old one yourself. rexweb is WebKit and identifies itself as Safari, so the [Safari](#safari) limit on `.html` files applies.
+
+On Rex 1.0.1, a new pane may exit with `REX_SESSION: rexweb-pane must run inside a Rex pane`, because Rex does not set that variable. Until [rexweb#17](https://github.com/acoyfellow/rexweb/pull/17) is merged, replace the `session=` line in its `bin/rexweb-pane` with the following, then run `./install.sh` again:
+
+```sh
+session="${REX_SESSION:-$(rex whoami --json | jq -r '.session_id // empty')}"
+```
+
 ## Commands
 
 | Command | Does |
