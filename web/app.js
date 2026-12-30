@@ -9,8 +9,14 @@
   const doc = document.getElementById('doc'), bar = document.getElementById('bar');
 
   let tick = -1, bufId = -1, lines = [], name = '', cursor = 0, lastCursor = 0;
-  let pending = null, timer = null, inflight = false, queue = Promise.resolve(), fails = 0;
-  let ghost = null, rawEdit = null, fmTimer = null, ft = 'markdown', srcDirty = false;
+  let pending = null, inflight = false, queue = Promise.resolve(), fails = 0;
+  let ghost = null, rawEdit = null, ft = 'markdown', srcDirty = false;
+
+  // Edits typed but not sent yet: key -> the debounce timer and what it will do. Save, undo and refresh run them all at once.
+  const waiting = new Map();
+  const drop = key => { const w = waiting.get(key); if (w) { clearTimeout(w.t); waiting.delete(key); } return w; };
+  const now = key => drop(key)?.run();
+  const later = (key, ms, run) => { drop(key); waiting.set(key, { run, t: setTimeout(now, ms, key) }); };
 
   const md = window.markdownit({
     html: true,
@@ -145,7 +151,7 @@
   const vnote = document.createElement('div');
   vnote.className = 'note'; vnote.hidden = true;
   pvWrap.append(vnote, pv);
-  let shownSrc = null, viewMap = [], depVer = {}, srcTimer = null, viewTimer = null, viewEl = null, cssTimer = null;
+  let shownSrc = null, viewMap = [], depVer = {}, viewEl = null;
   const css = {}; // stylesheet path or URL -> { id, tick, lines, modified, imports } (local) | { remote, text } | { missing }
   let remoteMode = 'ask', safariEdit = false;
   const SAFARI = /^((?!chrome|chromium|android).)*safari/i.test(navigator.userAgent);
@@ -186,11 +192,13 @@
 
   function renderFile() {
     doc.hidden = true; file.hidden = false;
+    fh.hidden = fmenu.hidden = true; // its block may have moved
     syncSource();
     if (!L) L = mkLayout();
     L.render();
     showFile(lines.join('\n'));
     drawTabs();
+    updateBar(); // the layout, and whether its source is hidden, exists only now
   }
 
   function showFile(text) {
@@ -245,7 +253,7 @@
       const el = ev.target.closest && ev.target.closest('[contenteditable="true"]');
       if (!el) return;
       viewEl = el; srcDirty = true;
-      clearTimeout(viewTimer); viewTimer = setTimeout(commitView, 400);
+      later(el, 400, () => commitView(el));
     });
     d.addEventListener('keydown', ev => {
       if (ev.metaKey || ev.ctrlKey) {
@@ -272,9 +280,7 @@
     });
   }
 
-  function commitView() {
-    viewTimer = null;
-    const el = viewEl;
+  function commitView(el) {
     queue = queue.then(async () => {
       try {
         if (!el || !el.isConnected) return;
@@ -289,23 +295,21 @@
         shownSrc = ns; viewMap = re.els;
         if (document.activeElement !== ed('src').ta) syncSource();
         if (!same) { shownSrc = null; showFile(ns); }
-      } finally { if (!viewTimer) srcDirty = false; }
+      } finally { if (!waiting.has(viewEl)) srcDirty = false; }
     });
   }
 
   // The source pane: the changed lines only, so nvim's undo and cursor stay put.
   function pushSrc() {
-    srcTimer = null;
     queue = queue.then(async () => {
       const d = C.diffLines(lines, ed('src').ta.value.split('\n'));
       if (d) await send(d.s, d.e, d.old, d.lines);
       showFile(lines.join('\n'));
-      if (!srcTimer) srcDirty = false;
+      if (!waiting.has('src')) srcDirty = false;
     });
   }
 
   async function pushCss(k) {
-    cssTimer = null;
     queue = queue.then(async () => {
       const c = css[k], ta = ed(cid(k)).ta;
       if (!c) return;
@@ -319,14 +323,14 @@
         getImports(c, k);
         showSaved(); drawTabs();
       } catch { status('reconnecting…', true); }
-      finally { if (!cssTimer) srcDirty = false; }
+      finally { if (!waiting.has('css:' + k)) srcDirty = false; }
     });
   }
 
   function onSrcInput(id) {
     srcDirty = true;
-    if (id === 'src') { clearTimeout(srcTimer); srcTimer = setTimeout(pushSrc, 300); }
-    else if (css[id.slice(4)] && css[id.slice(4)].id !== undefined) { clearTimeout(cssTimer); cssTimer = setTimeout(() => pushCss(id.slice(4)), 300); }
+    if (id === 'src') later('src', 300, pushSrc);
+    else if (css[id.slice(4)] && css[id.slice(4)].id !== undefined) later(id, 300, () => pushCss(id.slice(4)));
   }
 
   // ---- markdown source panel: the raw text next to (or under) the page, hidden until asked for -----------
@@ -336,7 +340,6 @@
   msrc.innerHTML = '<div class="mdiv" title="Drag to resize, double-click to reset"></div><div class="ptabs"><button class="mtab" title="The markdown in your Neovim buffer">Markdown source</button></div><textarea spellcheck="false" aria-label="Markdown source"></textarea>';
   document.body.append(msrc);
   const mta = msrc.querySelector('textarea');
-  let mdTimer = null;
   const mpos = (() => { try { return JSON.parse(keep.get('markbridge-msrc')) || {}; } catch { return {}; } })();
   const mset = () => {
     const on = ft === 'markdown' && !!mpos.dock;
@@ -355,17 +358,16 @@
     if (mta.value !== text && (force || document.activeElement !== mta || !srcDirty)) { const [a, b] = [mta.selectionStart, mta.selectionEnd]; mta.value = text; mta.setSelectionRange(a, b); }
   };
   function pushMd() {
-    mdTimer = null;
     queue = queue.then(async () => {
       try {
         const d = C.diffLines(lines, mta.value.split('\n'));
         if (!d) return;
         const ok = await send(d.s, d.e, d.old, d.lines);
         if (ok === true) render(); else mdSync(true);
-      } finally { if (!mdTimer) srcDirty = false; }
+      } finally { if (!waiting.has('md')) srcDirty = false; }
     });
   }
-  mta.addEventListener('input', () => { srcDirty = true; clearTimeout(mdTimer); mdTimer = setTimeout(pushMd, 300); });
+  mta.addEventListener('input', () => { srcDirty = true; later('md', 300, pushMd); });
   Layout.drag(msrc.querySelector('.mdiv'), () => e => {
     if (mpos.dock === 'bottom') mpos.h = Math.round(Math.min(innerHeight - 140, Math.max(120, innerHeight - e.clientY)));
     else mpos.w = Math.round(Math.min(innerWidth - 240, Math.max(240, innerWidth - e.clientX)));
@@ -454,7 +456,11 @@
     return items;
   }
 
-  fh.querySelector('button').addEventListener('click', () => {
+  fh.querySelector('button').addEventListener('click', async () => {
+    const el = liveEl(fTarget);
+    await sendAll(); // the menu's actions are built from the source as it is now
+    if (!dlg.hidden || fh.hidden) return; // sending them opened a conflict dialog, or the page changed
+    if (el) fTarget = +el.dataset.mb; // an edit above it may have renumbered it
     if (!fmenu.hidden) { fmenu.hidden = true; return; }
     const items = menuFor(fTarget);
     fmenu.replaceChildren(...items.map(([label, run]) => {
@@ -745,7 +751,7 @@
     return el && el.closest('[data-k]');
   };
 
-  const flush = el => { clearTimeout(timer); timer = null; queue = queue.then(() => commit(el)); };
+  const flush = el => { drop('doc'); queue = queue.then(() => commit(el)); };
 
   // Resolves true when nvim applied the edit. If nvim changed first: reload, re-apply when the block
   // is unchanged ('rebased'), else show both versions.
@@ -789,7 +795,7 @@
         else if (o.contains(el)) o.dataset.e = +o.dataset.e + d;
       }
     }
-    if (pending === el && !timer) pending = null;
+    if (pending === el && !waiting.has('doc')) pending = null;
   }
 
   // Re-render from the buffer after a structural edit, then put the caret in the block at `line`.
@@ -831,7 +837,7 @@
       g.focus();
       return;
     }
-    clearTimeout(timer); timer = null; pending = null;
+    drop('doc'); pending = null;
     const bl = b.split('\n'), al = a.split('\n');
     let nl, target;
     if (k === 'li') { nl = [pfx + b, pfx + a]; target = s + 1; }
@@ -859,10 +865,10 @@
     if (composing) return;
     if (ev.target.matches && ev.target.matches('.mb-fm input')) return fmInput(ev.target);
     const g = ev.target.closest && ev.target.closest('[data-ghost]');
-    if (g) { if (g.textContent.trim()) { clearTimeout(timer); timer = setTimeout(() => queue = queue.then(() => commitGhost(g)), 500); } return; }
+    if (g) { if (g.textContent.trim()) later(g, 500, () => queue = queue.then(() => commitGhost(g))); return; }
     const el = blockOf(ev.target); if (!el) return;
     if (pending && pending !== el) flush(pending);
-    pending = el; clearTimeout(timer); timer = setTimeout(() => flush(el), 500);
+    pending = el; later('doc', 500, () => flush(el));
   });
 
   // Firefox doesn't toggle a checkbox inside editable text, so every browser gets the same explicit toggle.
@@ -967,7 +973,7 @@
   });
 
   doc.addEventListener('focusout', ev => {
-    if (timer && pending) flush(pending);
+    now('doc');
     const g = ev.target.closest && ev.target.closest('[data-ghost]');
     if (g) { if (g.textContent.trim()) queue = queue.then(() => commitGhost(g)); else g.remove(); }
   });
@@ -975,7 +981,13 @@
 
   // Structural edits must see up-to-date lines.
   async function settle() {
-    if (timer && pending) flush(pending);
+    now('doc');
+    await queue;
+  }
+
+  // Save, undo and refresh: nothing typed may stay behind in a timer.
+  async function sendAll() {
+    for (const key of [...waiting.keys()]) now(key);
     await queue;
   }
 
@@ -1206,7 +1218,7 @@
     const id = bufId; // the file the link is in: nvim may switch while we wait
     // unsent edits must reach nvim before it switches files, or they land in the new one
     await settle();
-    for (let i = 0; srcDirty || fmTimer || inflight; i++) {
+    for (let i = 0; srcDirty || waiting.size || inflight; i++) {
       if (i === 100) return refuse('Your last edit has not reached Neovim yet, try the link again');
       await new Promise(r => setTimeout(r, 50));
     }
@@ -1231,9 +1243,7 @@
     rawEdit = ta;
     fit();
     ta.focus();
-    let t = null;
     const push = () => {
-      t = null;
       queue = queue.then(async () => {
         const nl = C.buildRaw(cur.old, ta.value, base);
         if (JSON.stringify(nl) === JSON.stringify(cur.old)) return;
@@ -1241,12 +1251,12 @@
       });
     };
     ta.addEventListener('input', () => {
-      fit(); clearTimeout(t); t = setTimeout(push, 500);
+      fit(); later(ta, 500, push);
       if (live) drawFrame(live, ta.value);
     });
     ta.addEventListener('keydown', ev => { if (ev.key === 'Escape') ta.blur(); });
     ta.addEventListener('blur', () => {
-      if (t) { clearTimeout(t); push(); }
+      now(ta);
       queue = queue.then(() => { if (rawEdit === ta) { rawEdit = null; render(); } });
     });
   }
@@ -1261,11 +1271,13 @@
 
   // ---- frontmatter fields ------------------------------------------------------------------
   function fmInput(input) {
-    clearTimeout(fmTimer);
-    fmTimer = setTimeout(() => {
-      const i = +input.dataset.i, nl = `${input.dataset.key}: ${input.value}`;
-      queue = queue.then(async () => { fmTimer = null; if (lines[i] !== nl) await send(i, i + 1, [lines[i]], [nl]); });
-    }, 500);
+    later(input, 500, () => {
+      const i = +input.dataset.i, key = input.dataset.key;
+      queue = queue.then(async () => {
+        const nl = `${key}: ${C.yamlScalar(input.value, lines[i].slice(key.length + 1).trim())}`;
+        if (lines[i] !== nl) await send(i, i + 1, [lines[i]], [nl]);
+      });
+    });
   }
 
   // ---- formatting: shortcuts and toolbar share one entry point ---------------------------------
@@ -1276,7 +1288,7 @@
     if (/^(p|h[1-6]|ul|ol|task)$/.test(name)) {
       const c = C.convertBlock(el, lines, k, name);
       if (!c) return status('this block cannot change type (nested list items can only become other list types)', true);
-      clearTimeout(timer); timer = null; pending = null;
+      drop('doc'); pending = null;
       const lead = c.lines.findIndex(l => l.trim() !== '');
       structural({ ...c, old: lines.slice(c.s, c.e) }, { line: c.s + lead, atEnd: true });
     } else if (name === 'bold') { document.execCommand('bold'); touch(); }
@@ -1340,9 +1352,10 @@
       else mpos.dock = f === 'lrow' ? 'right' : 'bottom';
       return mset();
     }
-    if (f === 'lrow' || f === 'lcol') return L && L.layout(f === 'lrow' ? 'row' : 'col');
-    if (f === 'lhide') return L && L.setHidden(!L.hidden);
-    if (f === 'lreset') return L && L.layout('reset');
+    if (/^l(row|col|hide|reset)$/.test(f)) {
+      if (L) f === 'lhide' ? L.setHidden(!L.hidden) : L.layout(f === 'lreset' ? 'reset' : f === 'lrow' ? 'row' : 'col');
+      return updateBar();
+    }
     if (f === 'sedit') return toggleSafariEdit();
     if (f === 'theme') return setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]);
     if (f === 'refresh') return refresh();
@@ -1365,7 +1378,7 @@
 
   // Writes the buffer with :write. Edits only change the buffer, so this is the page's save.
   async function save() {
-    await settle();
+    await sendAll();
     try {
       const r = await fetch('/save', { method: 'POST', headers: H, body: JSON.stringify({ id: bufId }) });
       const j = await r.json();
@@ -1384,13 +1397,13 @@
   }
 
   async function nvimUndo(which) {
-    await settle();
+    await sendAll();
     try { await fetch('/undo', { method: 'POST', headers: H, body: JSON.stringify({ id: bufId, redo: which === 'redo' }) }); tick = -1; } catch { status('reconnecting…', true); }
   }
 
   // Reload from nvim and tell it to re-read the file when the buffer has no unsaved edits.
   async function refresh() {
-    await settle();
+    await sendAll();
     try { await fetch('/refresh', { method: 'POST', headers: H, body: '{}' }); tick = -1; status('refreshed'); } catch { status('reconnecting…', true); }
   }
 
@@ -1415,10 +1428,9 @@
     const el = activeBlock();
     for (const b of top.querySelectorAll('[data-f]')) {
       const f = b.dataset.f;
-      if (f === 'sedit') { b.hidden = !(SAFARI && ft === 'html'); b.classList.toggle('on', safariEdit); }
-      if (f === 'lhide') b.classList.toggle('on', ft === 'html' ? !!(L && L.hidden) : !!mpos.dock);
+      if (f === 'sedit') b.hidden = !(SAFARI && ft === 'html');
       b.disabled = f === 'save' ? !dirty() : TEXT_TOOLS.test(f) && (!el || el.dataset.k === 'table');
-      let on = false;
+      let on = f === 'sedit' ? safariEdit : f === 'save' ? dirty() : f === 'lhide' && (ft === 'html' ? !!(L && L.hidden) : !!mpos.dock);
       if (el) {
         if (f === 'bold' || f === 'italic') on = document.queryCommandState(f);
         else if (f === 'strike') on = document.queryCommandState('strikeThrough');
@@ -1551,7 +1563,7 @@
 
   async function poll() {
     let delay = 500;
-    if (!pending && !inflight && !ghost && !rawEdit && !fmTimer && !srcDirty) {
+    if (!pending && !inflight && !ghost && !rawEdit && !waiting.size && !srcDirty) {
       try {
         const hrefs = ft === 'html' ? cssDeps().map(encodeURIComponent) : [];
         const r = await fetch(`/state?tick=${tick}&id=${bufId}${hrefs.length ? '&deps=' + hrefs.join(',') : ''}`, { headers: H });
@@ -1562,7 +1574,7 @@
         if (j.remote_css) remoteMode = j.remote_css;
         { const o = keep.get('markbridge-safari-edit'); safariEdit = o === null ? !!j.safari_edit : o === '1'; }
         if (j.theme && j.theme !== keep.get('markbridge-server-theme')) { keep.set('markbridge-server-theme', j.theme); setMode(j.theme); }
-        if (!j.same && !pending && !rawEdit && !fmTimer && !srcDirty) {
+        if (!j.same && !pending && !rawEdit && !waiting.size && !srcDirty) {
           if (j.id !== bufId) { for (const k of Object.keys(css)) { delete css[k]; delete eds[cid(k)]; } shownSrc = null; depVer = {}; }
           tick = j.tick; bufId = j.id; lines = j.lines; name = j.name; ft = j.ft === 'html' ? 'html' : 'markdown';
           const keep = document.activeElement && document.activeElement.isContentEditable ? null : window.scrollY;

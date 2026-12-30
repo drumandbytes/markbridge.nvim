@@ -252,6 +252,13 @@ test('frontmatter fields: flat scalars editable, lists and blocks read-only', ()
   assert.deepEqual(f.map(x => [x.key, x.editable]), [['title', true], ['tags', false], [null, false], ['draft', true], ['desc', false], [null, false]]);
 });
 
+test('frontmatter values YAML would misread are quoted, the rest are left as typed', () => {
+  for (const v of ['One', 'a:b', 'C#', '2020-01-01 10:00', '"One: x"', "'it''s: x'", '-5', '[a, b]', '']) assert.equal(C.yamlScalar(v), v);
+  for (const v of ['One: x # y', 'ends:', '# no', '- item', '*star', '"open', '[Draft] x', '@me']) assert.equal(C.yamlScalar(v), JSON.stringify(v));
+  assert.equal(C.yamlScalar('false # wip', 'true # wip'), 'false # wip', 'a comment the line had stays a comment');
+  assert.equal(C.yamlScalar('a: b # wip', 'true # wip'), '"a: b" # wip');
+});
+
 test('block ranges exist on lists, quotes, rules and fences', () => {
   const { root } = setup('> q\n\n- a\n\n---\n\n```\nc\n```');
   for (const sel of ['blockquote', 'ul', 'hr', 'pre']) assert.ok(root.querySelector(sel).dataset.s !== undefined, sel);
