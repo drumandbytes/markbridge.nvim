@@ -192,6 +192,7 @@
   function paneDiff(base, v) {
     const a = base.split('\n'), d = C.diffLines(a, v.split('\n')), u = d && C.diffLines(a, lines);
     if (u && d.s >= u.e) { const by = u.lines.length - u.old.length; d.s += by; d.e += by; }
+    else if (u && !d.old.length && d.s > u.s) { d.s--; d.old = [a[d.s]]; d.lines.unshift(a[d.s]); } // an insertion needs a line the server can check
     return d;
   }
 
@@ -342,7 +343,7 @@
           }
         }
         shownSrc = ns; viewMap = re.els;
-        if (document.activeElement !== ed('src').ta) syncSource();
+        syncSource();
       } finally {
         if (!--viewQ && redraw && ![...waiting.keys()].some(k => k.nodeType)) { shownSrc = null; showFile(lines.join('\n')); }
         if (!waiting.has(viewEl)) srcDirty = false;
@@ -370,8 +371,9 @@
       try {
         const nl = ta.value.split('\n'), d = C.diffLines(c.lines, nl);
         if (!d) return;
-        const r = await fetch(`/edit?x=${c.id}`, { method: 'POST', headers: H, body: JSON.stringify({ tick: c.tick, id: c.id, s: d.s, e: d.e, old: d.old, lines: d.lines }) });
-        const j = await r.json();
+        const post = () => fetch(`/edit?x=${c.id}`, { method: 'POST', headers: H, body: JSON.stringify({ tick: c.tick, id: c.id, s: d.s, e: d.e, old: d.old, lines: d.lines }) });
+        let r = await post(), j = await r.json();
+        if (!r.ok && j.lines.join('\n') === c.lines.join('\n')) { c.tick = j.tick; r = await post(); j = await r.json(); } // only the tick moved, as :write does
         if (r.ok) { c.lines = nl; c.tick = j.tick; c.modified = j.modified; status('synced ' + new Date().toLocaleTimeString()); }
         else { c.lines = j.lines; c.tick = j.tick; ta.value = c.lines.join('\n'); status('nvim changed the stylesheet first: showing its version', true); }
         getImports(c, k);
@@ -407,14 +409,16 @@
     if (on) mdSync();
     updateBar();
   };
+  // shortcut: a false conflict dialog can open when a key is typed with a page edit and a panel edit both in flight, or on going
+  // pane -> page -> pane within ~0.3 s ("Use mine" then reverts the page edit); skip while an edit is queued if it shows up
   const mdSync = () => {
     if (waiting.has('md')) return; // never over typed text
     const text = lines.join('\n');
-    if (mta.value !== text) { const [a, b] = [mta.selectionStart, mta.selectionEnd]; mta.value = text; mta.setSelectionRange(a, b); }
+    if (mta.value !== text) setPane(mta, text);
     mdBase = text;
   };
   function pushMd() {
-    now('doc'); // the page edit first: the render below would drop it
+    for (const k of [...waiting.keys()]) if (k !== 'md') now(k); // page edits first: the render below would drop them
     const v = mta.value, base = mdBase;
     mdBase = v;
     queue = queue.then(async () => {
@@ -824,6 +828,8 @@
         if (Date.now() > noted) status('synced ' + new Date().toLocaleTimeString());
         return true;
       }
+      // only the tick moved, as :write does: same text, so the edit still fits
+      if (retry && j.tick !== tick && j.id === bufId && j.lines.join('\n') === lines.join('\n')) { tick = j.tick; return await send(s, e, old, nl, false); }
       tick = j.tick; bufId = j.id; lines = j.lines; pending = null; rawEdit = null;
       const at = retry && old.length ? C.findBlock(lines, old, s) : -1;
       inflight = false;
@@ -834,8 +840,7 @@
         return ok ? 'rebased' : false;
       }
       render();
-      if (old.length) conflictDialog(s, e, nl);
-      else status('nvim changed first: your edit was dropped', true);
+      conflictDialog(s, e, nl);
     } catch { status('reconnecting…', true); }
     finally { inflight = false; }
     return false;
@@ -1083,7 +1088,7 @@
       `<p>Your edit could not be applied automatically.</p><div class="cols"><div><b>Your version</b><pre>${esc(mine.join('\n'))}</pre></div><div><b>In nvim now</b><pre>${esc(now.join('\n'))}</pre></div></div>`,
       [
         { label: 'Keep nvim’s version', primary: true, run: () => {} },
-        { label: 'Use mine (replaces the nvim version)', run: () => structural({ s, e: Math.min(e, lines.length), lines: mine }) },
+        { label: s < e ? 'Use mine (replaces the nvim version)' : 'Insert mine', run: () => structural({ s: Math.min(s, lines.length), e: Math.min(e, lines.length), lines: mine }) },
         { label: 'Copy mine', run: async () => { try { await navigator.clipboard.writeText(mine.join('\n')); status('copied'); } catch { status('could not copy', true); } return false; } },
       ]);
   }
@@ -1333,10 +1338,12 @@
       const key = input.dataset.key;
       now('doc'); // a paragraph edit goes first: a merge with nvim redraws the page and would drop it
       queue = queue.then(async () => {
-        const i = C.frontmatterFields(lines).find(f => f.key === key && f.editable)?.i; // nvim may have moved it
+        const same = C.frontmatterFields(lines).filter(f => f.key === key
+          && (f.editable || lines[f.i] === input.dataset.wrote)); // a bracketed value reads as a list
+        const i = (same.find(f => f.i === +input.dataset.i) || same[0])?.i; // nvim may have moved it
         if (i === undefined) return note(`the field "${key}" is gone in nvim: not applied`);
         const nl = `${key}: ${C.yamlScalar(input.value, lines[i].slice(key.length + 1).trim())}`;
-        if (lines[i] !== nl) await send(i, i + 1, [lines[i]], [nl]);
+        if (lines[i] === nl || await send(i, i + 1, [lines[i]], [nl])) input.dataset.wrote = nl;
       });
     });
   }
@@ -1460,6 +1467,7 @@
 
   async function nvimUndo(which) {
     await sendAll();
+    if (!dlg.hidden) return note('not undone: answer the dialog first'); // or it would undo nvim's own change
     try { await fetch('/undo', { method: 'POST', headers: H, body: JSON.stringify({ id: bufId, redo: which === 'redo' }) }); tick = -1; } catch { status('reconnecting…', true); }
   }
 
