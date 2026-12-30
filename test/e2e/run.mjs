@@ -5,6 +5,7 @@ import { launch, available } from './driver.mjs';
 import { cases } from './cases.mjs';
 import './more.mjs';
 import './links.mjs';
+import './save.mjs';
 
 const argv = process.argv.slice(2);
 const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : null;
