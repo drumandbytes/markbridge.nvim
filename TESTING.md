@@ -81,3 +81,17 @@ mermaid block and some math:
 - [ ] Safari links: Shift, Option and middle click and Enter on a focused link all ask
 - [ ] Safari links, rendered HTML page with editing both off and on, and a raw HTML block: try Cmd+click and plain click on a link; note anything that opens without asking
 - [ ] Safari: the rendered HTML page is read-only with a note by default; the pencil button allows editing, survives a reload, and a `<script>` in the page still does nothing
+
+### Nothing typed is lost
+
+Press the key or button straight after the last character, without waiting. Then check the file on
+disk (save) or the buffer (undo, refresh). Run it in Safari too.
+
+- [ ] Cmd/Ctrl+S in a paragraph, a table cell and a new block opened with Enter
+- [ ] Cmd/Ctrl+S in the markdown source panel, a code block, a frontmatter field
+- [ ] Cmd/Ctrl+S in an HTML file: the rendered page (Safari: with editing allowed), the source tab, a stylesheet tab
+- [ ] Type in the source panel and click undo: the words go, and redo brings them back
+- [ ] Type in the source panel and click refresh: the words stay
+- [ ] Two frontmatter fields one after the other: both stay; `One: x # y` in a title is written in quotes
+- [ ] The hide-source button lights up and goes out; in Safari the pencil button is lit while editing is allowed
+
