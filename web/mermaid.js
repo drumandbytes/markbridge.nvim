@@ -23,6 +23,8 @@ const fetchSets = () => sets ??= (async () => {
 // An unknown name draws a question mark, so that its code never shows in a label. FA4's "-o" names are the outlines.
 const forgiving = (icons, outlines) => {
   const get = (t, k) => {
+    if (k === 'circle-thin') return outlines.circle; // FA4's thin ring
+    if (k === 'star-half-o') return outlines['star-half-stroke']; // not the outline of star-half
     if (Object.hasOwn(t, k)) return t[k];
     const base = String(k).replace(/-o(?=-|$)/, '');
     if (base !== k) for (const set of [outlines, t]) if (Object.hasOwn(set, base)) return set[base];

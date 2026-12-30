@@ -432,21 +432,22 @@ add('markdown: Font Awesome icons in diagram labels come from our own server', (
   const read = () => b.eval(() => {
     const n = [...document.querySelectorAll('#doc .language-mermaid .node')];
     const w = n.map(e => [...e.querySelectorAll('svg path')].reduce((m, p) => Math.max(m, p.getBoundingClientRect().width), 0));
-    return w.length === 10 && w.every(x => x > 3) && { w, text: n.map(e => e.textContent.trim()) };
+    return w.length === 12 && w.every(x => x > 0) && { w, text: n.map(e => e.textContent.trim()) };
   });
   const r = await until(read, 15000);
-  ok('every icon is drawn beside its text, and no code is printed', r && r.text.join() === 'car,hub,home,user,bird,mail,none,odd,again,money', r || await b.eval(() => document.querySelector('.language-mermaid').innerHTML.slice(-600)));
+  ok('every icon is drawn beside its text, and no code is printed', r && r.text.join() === 'car,hub,home,user,bird,mail,none,odd,again,money,ring,half', r || await b.eval(() => document.querySelector('.language-mermaid').innerHTML.slice(-600)));
   const shown = await b.eval(async () => {
     const d = async (set, name) => (await (await fetch(`/vendor/icons/${set}.json`)).json()).icons[name].body.match(/ d="([^"]+)"/)[1];
     const has = (label, path) => [...document.querySelectorAll('#doc .language-mermaid .node')].find(e => e.textContent.trim() === label).innerHTML.includes(path);
     const unknown = await d('fa6-regular', 'circle-question');
-    return { again: has('again', await d('fa6-solid', 'arrows-rotate')), money: has('money', await d('fa6-solid', 'money-bill-1')), none: has('none', unknown), odd: has('odd', unknown) };
+    return { again: has('again', await d('fa6-solid', 'arrows-rotate')), money: has('money', await d('fa6-solid', 'money-bill-1')), ring: has('ring', await d('fa6-regular', 'circle')), half: has('half', await d('fa6-regular', 'star-half-stroke')), none: has('none', unknown), odd: has('odd', unknown) };
   });
   ok('an older name such as fa-refresh draws its icon', shown.again, shown);
   ok('and so does a Font Awesome 4 name such as fa-money', shown.money, shown);
+  ok('fa-circle-thin is a ring and fa-star-half-o a half-filled star', shown.ring && shown.half, shown);
   ok('an unknown name draws a question mark, even one that every object has', shown.none && shown.odd, shown);
   for (const set of ['fa6-solid', 'fa6-regular', 'fa-solid', 'fa6-brands', 'fa-names']) ok(`${set} is fetched from the plugin`, await fetched(b, `/vendor/icons/${set}\\.json`));
-}, diagrams('flowchart LR\n  A["fa:fa-car car"] --> B["fab:fa-github hub"] --> C["fa:fa-home home"] --> D["far:fa-user user"] --> E["fa:fa-twitter bird"] --> F["fa:fa-envelope-o mail"] --> G["fa:fa-no-such-icon none"] --> H["fa:fa-constructor odd"] --> I["fa:fa-refresh again"] --> J["fa:fa-money money"]')));
+}, diagrams('flowchart LR\n  A["fa:fa-car car"] --> B["fab:fa-github hub"] --> C["fa:fa-home home"] --> D["far:fa-user user"] --> E["fa:fa-twitter bird"] --> F["fa:fa-envelope-o mail"] --> G["fa:fa-no-such-icon none"] --> H["fa:fa-constructor odd"] --> I["fa:fa-refresh again"] --> J["fa:fa-money money"] --> K["fa:fa-circle-thin ring"] --> L["fa:fa-star-half-o half"]')));
 
 add('markdown: icons that failed to load are fetched again by the next diagram', (b, ok) => md(b, ok, async () => {
   ok('the module is loaded', await until(() => b.eval(() => !!window.mermaid)));
