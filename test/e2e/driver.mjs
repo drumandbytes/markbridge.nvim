@@ -54,6 +54,7 @@ async function puppeteerDriver(name) {
   return {
     name, logs, consoleLogs: true,
     open: u => page.goto(u),
+    block: async part => { await page.setRequestInterception(true); page.on('request', r => (r.url().includes(part) ? r.abort() : r.continue())); },
     reload: () => page.reload(),
     eval: (fn, ...a) => page.evaluate(fn, ...a),
     move: (x, y) => page.mouse.move(x, y),

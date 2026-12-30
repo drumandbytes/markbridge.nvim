@@ -357,3 +357,9 @@ test('empty table cells and list items are editable hosts', () => {
   const ok = [...dom.querySelectorAll('[data-mb]')].filter(e => C.htmlEditable(e, els)).map(e => e.localName);
   assert.deepEqual(ok, ['td', 'td', 'li']);
 });
+
+test('every older Font Awesome name points at an icon we ship', () => {
+  const load = n => require('../vendor/icons/' + n + '.json');
+  const have = new Set(['fa6-brands', 'fa6-regular', 'fa-solid', 'fa6-solid'].flatMap(s => Object.keys(load(s).icons)));
+  assert.deepEqual(Object.values(load('fa-names')).filter(n => !have.has(n)), []);
+});

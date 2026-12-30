@@ -368,25 +368,145 @@ add('html: remote_css = never refuses fetching', async (b, ok) => {
   }, ", remote_css = 'never'");
 });
 
+// WCAG contrast of two computed colours
+const contrast = (a, c) => {
+  const lum = s => { const unit = s.startsWith('color(srgb') ? 1 : 255; const [r, g, bl] = s.match(/[\d.]+/g).slice(0, 3).map(v => { v /= unit; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+  const [x, y] = [lum(a), lum(c)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05);
+};
+
+add('markdown: $$math$$ in diagram labels is typeset and readable in both themes', (b, ok) => md(b, ok, async () => {
+  const read = () => b.eval(() => {
+    const svg = document.querySelector('.language-mermaid svg'); const node = svg && svg.querySelector('.node [role="math"] path'); const edge = svg && svg.querySelector('.edgeLabel [role="math"] path');
+    if (!node || !edge) return null;
+    const fill = e => getComputedStyle(e).fill;
+    return { text: svg.textContent, node: fill(node), box: fill(node.closest('.node').querySelector('rect')), edge: fill(edge), edgeBox: fill(edge.closest('.edgeLabel').querySelector('rect')), w: node.getBoundingClientRect().width };
+  });
+  ok('the TeX in a node and on an edge is drawn as math', await until(read, 15000), await b.eval(() => document.querySelector('.language-mermaid').textContent));
+  for (const mode of ['light', 'dark']) {
+    for (let i = 0; i < 3 && await b.eval(() => document.documentElement.dataset.theme) !== mode; i++) { await b.eval(() => document.querySelector('[data-f="theme"]').click()); await sleep(1500); }
+    const m = await until(read);
+    if (!m) { ok(`${mode}: math rendered`, false); continue; }
+    ok(`${mode}: no raw TeX left`, !m.text.includes('$$') && m.w > 0, m);
+    ok(`${mode}: math contrast >= 7 in a node`, contrast(m.node, m.box) >= 7, m);
+    ok(`${mode}: math contrast >= 4.5 on an edge`, contrast(m.edge, m.edgeBox) >= 4.5, m);
+  }
+}, { 'doc.md': '# D\n\n```mermaid\nflowchart TD\n  A["$$x^2$$"] -->|"$$y_1$$"| B["plain"]\n```\n\nafter\n' }));
+
 add('markdown: mermaid stays readable but not glaring in both themes', (b, ok) => md(b, ok, async () => {
   await sleep(1500);
-  const lum = c => { const [r, g, bl] = c.match(/\d+/g).slice(0, 3).map(Number).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
-  const ratio = (a, c) => { const [x, y] = [lum(a), lum(c)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   for (const mode of ['light', 'dark']) {
     for (let i = 0; i < 3 && await b.eval(() => document.documentElement.dataset.theme) !== mode; i++) { await b.eval(() => document.querySelector('[data-f="theme"]').click()); await sleep(1500); }
     const m = await b.eval(() => {
       const svg = document.querySelector('.language-mermaid svg'); if (!svg) return null;
       let bg = 'rgb(255,255,255)'; for (let e = svg; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') { bg = c; break; } }
       const f = s => getComputedStyle(svg.querySelector(s));
-      return { bg, text: f('.nodeLabel, text').color, node: f('.node rect, .node polygon, .node path').fill, edge: f('.edgePath path, .flowchart-link').stroke };
+      return { bg, text: f('.node text').fill, node: f('.node rect, .node polygon, .node path').fill, edge: f('.edgePath path, .flowchart-link').stroke };
     });
     if (!m) { ok(`${mode}: diagram rendered`, false); continue; }
-    ok(`${mode}: text contrast >= 7`, ratio(m.text, m.node) >= 7, m);
-    ok(`${mode}: node is distinct from its background`, ratio(m.node, m.bg) >= 1.05, m);
-    ok(`${mode}: lines contrast >= 3`, ratio(m.edge, m.bg) >= 3, m);
-    ok(`${mode}: not glaring (text <= 17:1 against the node)`, ratio(m.text, m.node) <= 17, m);
+    ok(`${mode}: text contrast >= 7`, contrast(m.text, m.node) >= 7, m);
+    ok(`${mode}: node is distinct from its background`, contrast(m.node, m.bg) >= 1.05, m);
+    ok(`${mode}: lines contrast >= 3`, contrast(m.edge, m.bg) >= 3, m);
+    ok(`${mode}: not glaring (text <= 17:1 against the node)`, contrast(m.text, m.node) <= 17, m);
   }
+  const heavy = await b.eval(() => performance.getEntriesByType('resource').map(e => e.name).filter(n => /math-engine|layout-elk|plugin-hand-drawn|plugin-html-labels|\/vendor\/icons\//.test(n)));
+  ok('a plain flowchart downloads no optional plugins or icons', heavy.length === 0, heavy);
 }, { 'doc.md': '# D\n\n```mermaid\ngraph TD\n  A[Start] --> B{Choice}\n  B -->|yes| C[Done]\n```\n\nafter\n' }));
+
+// one mermaid block per diagram, then wait until each is drawn
+const diagrams = (...d) => ({ 'doc.md': '# D\n\n' + d.map(x => '```mermaid\n' + x + '\n```\n').join('\n') + '\nafter\n' });
+const drawn = (b, n) => until(() => b.eval(k => document.querySelectorAll('#doc .language-mermaid svg').length >= k, n), 20000);
+const fetched = (b, re) => b.eval(s => performance.getEntriesByType('resource').some(e => new RegExp(s).test(e.name)), re);
+
+add('markdown: hand-drawn look and ELK layout render', (b, ok) => md(b, ok, async () => {
+  ok('both diagrams are drawn', await drawn(b, 2));
+  const r = await b.eval(() => [...document.querySelectorAll('#doc .language-mermaid svg')].map(s => ({
+    nodes: s.querySelectorAll('.node').length, rects: s.querySelectorAll('.node rect').length, paths: s.querySelectorAll('.node path').length,
+  })));
+  ok('look: handDrawn draws the nodes as sketched paths', r[0].nodes === 2 && r[0].rects === 0 && r[0].paths >= 4, r);
+  ok('layout: elk draws every node', r[1].nodes === 4, r);
+  ok('and it is ELK that laid them out', await fetched(b, 'layout-elk'), r);
+}, diagrams('---\nconfig:\n  look: handDrawn\n---\nflowchart LR\n  A[one] --> B[two]', '---\nconfig:\n  layout: elk\n---\nflowchart LR\n  A --> B\n  A --> C\n  B --> D\n  C --> D')));
+
+add('markdown: Font Awesome icons in diagram labels come from our own server', (b, ok) => md(b, ok, async () => {
+  ok('the diagram is drawn', await drawn(b, 1));
+  const read = () => b.eval(() => {
+    const n = [...document.querySelectorAll('#doc .language-mermaid .node')];
+    const w = n.map(e => [...e.querySelectorAll('svg path')].reduce((m, p) => Math.max(m, p.getBoundingClientRect().width), 0));
+    return w.length === 10 && w.every(x => x > 3) && { w, text: n.map(e => e.textContent.trim()) };
+  });
+  const r = await until(read, 15000);
+  ok('every icon is drawn beside its text, and no code is printed', r && r.text.join() === 'car,hub,home,user,bird,mail,none,odd,again,money', r || await b.eval(() => document.querySelector('.language-mermaid').innerHTML.slice(-600)));
+  const shown = await b.eval(async () => {
+    const d = async (set, name) => (await (await fetch(`/vendor/icons/${set}.json`)).json()).icons[name].body.match(/ d="([^"]+)"/)[1];
+    const has = (label, path) => [...document.querySelectorAll('#doc .language-mermaid .node')].find(e => e.textContent.trim() === label).innerHTML.includes(path);
+    const unknown = await d('fa6-regular', 'circle-question');
+    return { again: has('again', await d('fa6-solid', 'arrows-rotate')), money: has('money', await d('fa6-solid', 'money-bill-1')), none: has('none', unknown), odd: has('odd', unknown) };
+  });
+  ok('an older name such as fa-refresh draws its icon', shown.again, shown);
+  ok('and so does a Font Awesome 4 name such as fa-money', shown.money, shown);
+  ok('an unknown name draws a question mark, even one that every object has', shown.none && shown.odd, shown);
+  for (const set of ['fa6-solid', 'fa6-regular', 'fa-solid', 'fa6-brands', 'fa-names']) ok(`${set} is fetched from the plugin`, await fetched(b, `/vendor/icons/${set}\\.json`));
+}, diagrams('flowchart LR\n  A["fa:fa-car car"] --> B["fab:fa-github hub"] --> C["fa:fa-home home"] --> D["far:fa-user user"] --> E["fa:fa-twitter bird"] --> F["fa:fa-envelope-o mail"] --> G["fa:fa-no-such-icon none"] --> H["fa:fa-constructor odd"] --> I["fa:fa-refresh again"] --> J["fa:fa-money money"]')));
+
+add('markdown: icons that failed to load are fetched again by the next diagram', (b, ok) => md(b, ok, async () => {
+  ok('the module is loaded', await until(() => b.eval(() => !!window.mermaid)));
+  const r = await b.eval(async () => {
+    const real = window.fetch;
+    let failed = 0;
+    window.fetch = (...a) => (String(a[0]).includes('/vendor/icons/') && !failed++ ? Promise.reject(new Error('offline')) : real(...a));
+    const draw = async id => (await window.mermaid.render(id, 'flowchart LR\n  A["fa:fa-car car"]').catch(() => ({ svg: '' }))).svg;
+    await draw('first');
+    const svg = await draw('second');
+    window.fetch = real;
+    const car = (await (await fetch('/vendor/icons/fa6-solid.json')).json()).icons.car.body.match(/ d="([^"]+)"/)[1];
+    return { failed, drawn: svg.includes(car) };
+  });
+  ok('the first request failed', r.failed > 0, r);
+  ok('the next diagram draws the icon', r.drawn, r);
+}, { 'doc.md': '# D\n\nPara one.\n' }));
+
+add('markdown: the page still works when the Mermaid module does not load', (b, ok) => md(b, ok, async fx => {
+  if (b.name !== 'brave') return; // only the Chromium driver intercepts requests
+  await b.block('/web/mermaid.js');
+  await b.reload();
+  ok('a paragraph renders', await until(() => pageHas(b, 'Para one.')));
+  ok('without the module', await b.eval(() => !window.mermaid));
+  await clickEnd(b, await rect(b, '#doc p'));
+  await b.type(' Edited.');
+  await b.press('Escape');
+  ok('and can be edited', await until(() => fx.lines().join('\n').includes('Para one. Edited.')), fx.lines());
+}, { 'doc.md': '# D\n\nPara one.\n\n```mermaid\ngraph TD\n  A --> B\n```\n' }));
+
+const BAD = '<img src=x onerror=window.pwned=1>';
+const flow = `flowchart LR\n  A["${BAD}<b>bold</b>"] -->|"${BAD}"| B["plain"]`;
+const hostile = [
+  `%%{init: {"htmlLabels": true}}%%\n${flow}`,
+  `%%{init: {"html": {"labels": true}}}%%\n${flow}`,
+  `%%{init: {"flowchart": {"htmlLabels": true}}}%%\n${flow}`,
+  `%%{initialize: {"securityLevel": "loose", "secure": [], "htmlLabels": true}}%%\n${flow}`,
+  `---\nconfig:\n  htmlLabels: true\n  html:\n    labels: true\n  flowchart:\n    htmlLabels: true\n---\n${flow}`,
+  `---\nconfig:\n  securityLevel: loose\n  secure: []\n  html:\n    labels: true\n---\n${flow}`,
+  `%%{init: {"html": {"labels": true}}}%%\nclassDiagram\n  class A["${BAD}"]`,
+];
+add('markdown: a diagram cannot turn HTML labels on', (b, ok) => md(b, ok, async () => {
+  ok('the hostile diagrams are drawn', await drawn(b, hostile.length), await b.eval(() => document.querySelectorAll('#doc .language-mermaid svg').length));
+  await sleep(1000);
+  const r = await b.eval(() => ({ html: document.querySelectorAll('.language-mermaid foreignObject, .language-mermaid img, .language-mermaid b').length, pwned: !!window.pwned }));
+  ok('no HTML element comes out of a label', r.html === 0 && !r.pwned, r);
+}, diagrams(...hostile)));
+
+add('markdown: click callbacks and script links in a diagram do nothing', (b, ok) => md(b, ok, async () => {
+  ok('the diagram is drawn', await drawn(b, 1));
+  await b.eval(() => { window.hits = 0; window.hit = () => { window.hits++; }; window.alert = window.hit; });
+  for (const id of ['one', 'two', 'three']) {
+    const r = await b.eval(t => { const e = [...document.querySelectorAll('.language-mermaid .node')].find(n => n.textContent.includes(t)); e.scrollIntoView({ block: 'center' }); const c = e.getBoundingClientRect(); return { x: c.left + c.width / 2, y: c.top + c.height / 2 }; }, id);
+    await b.click(r.x, r.y); await sleep(200);
+    await b.press('Escape'); // the click also opens the block's source
+    await sleep(300);
+  }
+  const r = await b.eval(() => ({ hits: window.hits, js: [...document.querySelectorAll('.language-mermaid a')].map(a => a.getAttribute('href') || a.getAttribute('xlink:href') || '').filter(h => /script:/i.test(h)) }));
+  ok('nothing was called and no javascript: link exists', r.hits === 0 && r.js.length === 0, r);
+}, diagrams('flowchart LR\n  A[one] --> B[two] --> C[three]\n  click A call hit()\n  click B hit "tip"\n  click C href "javascript:window.hit()"')));
 
 // ---- pane layout -----------------------------------------------------------------------------------
 export const panes = b => b.eval(() => [...document.querySelectorAll('#file .pane')].map(p => ({ tabs: [...p.querySelectorAll('.ptab')].map(t => t.textContent), on: (p.querySelector('.ptab.on') || {}).textContent, ...(r => ({ x: r.left, y: r.top, w: r.width, h: r.height }))(p.getBoundingClientRect()) })));

@@ -101,6 +101,15 @@ add('markdown: math, emoji, highlighting, mermaid, footnotes and definition list
   ok('footnotes and definition lists render', r.fn === 1 && r.dl === 1, r);
 }, { 'doc.md': 'Inline $x^2$ and :smile: here[^1].\n\n$$\\int_0^1 x\\,dx$$\n\n```js\nconst answer = 42\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nTerm\n:   Definition\n\n[^1]: The note.\n' }));
 
+add('markdown: mermaid labels show as written, with a line break for <br/>', (b, ok) => md(b, ok, async () => {
+  await until(() => b.eval(() => document.querySelectorAll('#doc .language-mermaid svg').length === 2));
+  const r = await b.eval(() => ({
+    labels: [...document.querySelectorAll('.language-mermaid .node')].map(n => [...n.querySelectorAll('text tspan')].map(t => t.textContent).join('|') || n.textContent.trim()),
+  }));
+  ok('a label starting "1." is not read as a list', r.labels.includes('1. Discovery') && r.labels.includes('2. Design'), r);
+  ok('<br/> starts a new line', r.labels.includes('Strimzi Kafka|keyed by site_id') && r.labels.includes('Parity within|tolerance?'), r);
+}, { 'doc.md': '# D\n\n```mermaid\nflowchart TD\n    D1["1. Discovery"] --> D2["2. Design"]\n```\n\n```mermaid\nflowchart LR\n    K["Strimzi Kafka<br/>keyed by site_id"] --> P{"Parity within<br/>tolerance?"}\n```\n\nafter\n' }));
+
 add('markdown: loose lists and indented code inside a list are editable', (b, ok) => md(b, ok, async fx => {
   const r = await para(b, 'beta');
   await clickEnd(b, r); await b.press('Tab');

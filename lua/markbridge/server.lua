@@ -4,7 +4,7 @@ local uv = vim.uv
 local M = {}
 
 local ROOT = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))))
-local TYPES = { svg = 'image/svg+xml', js = 'application/javascript', css = 'text/css', woff2 = 'font/woff2', html = 'text/html; charset=utf-8' }
+local TYPES = { svg = 'image/svg+xml', js = 'application/javascript', mjs = 'application/javascript', css = 'text/css', json = 'application/json', woff2 = 'font/woff2', html = 'text/html; charset=utf-8' }
 local IMAGES = { png = 'image/png', jpg = 'image/jpeg', jpeg = 'image/jpeg', gif = 'image/gif', webp = 'image/webp', svg = 'image/svg+xml' }
 -- Served from the previewed file's folder: what an HTML file links to besides images.
 local FILES = vim.tbl_extend('force', IMAGES, { css = 'text/css', woff2 = 'font/woff2', woff = 'font/woff', ttf = 'font/ttf', otf = 'font/otf' })
