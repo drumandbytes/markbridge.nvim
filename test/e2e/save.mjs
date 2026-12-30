@@ -97,3 +97,65 @@ add('save flush: the hide-source and Safari buttons light up', (b, ok) => (async
     ok('and goes out again', !(await lit('lhide')));
   } finally { fx.stop(); }
 })());
+
+add('save flush: a line break, then another HTML element, keeps the list', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await clickEnd(b, await frameRect(b, 'h1')); await b.press('Shift+Enter'); await b.type('NEXT');
+  await clickEnd(b, await frameRect(b, 'li')); await b.type(' ITEM'); await save(b); // the line break moved the list
+  await onDisk(ok, fx, 'one ITEM', 'p.html');
+  const disk = fx.disk('p.html');
+  ok('the line break and the other item stay', /Hello<br[^>]*>NEXT/.test(disk) && disk.includes('<li>two</li>') && disk.includes('<ul>'), disk);
+}));
+
+add('save flush: an edited frontmatter comment stays a comment', (b, ok) => md(b, ok, async fx => {
+  await clickEnd(b, await rect(b, '.mb-fm input'));
+  for (let i = 0; i < 3; i++) await b.press('Backspace');
+  await b.type('done'); await save(b);
+  await onDisk(ok, fx, 'draft: true # done\n');
+}, { 'doc.md': '---\ndraft: true # wip\n---\n\none\n\ntwo\n\nthree\n\nfour\n' }));
+
+add('save flush: a paragraph, then the source panel, keeps both', (b, ok) => md(b, ok, async fx => {
+  await sourcePanel(b); // open the panel before the paragraph edit, so it holds the old text
+  await para(b); await b.type(' PAGE'); await sleep(1500);
+  await b.eval(() => { const t = document.querySelector('#msrc textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+  await b.type('PANEL'); await save(b);
+  await onDisk(ok, fx, 'PANEL');
+  ok('the paragraph edit is still there', fx.disk('doc.md').includes('plain words here PAGE'), fx.disk('doc.md'));
+}, DOC));
+
+add('save flush: the HTML preview, then its source, keeps both', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await clickEnd(b, await frameRect(b, 'h1')); await b.type(' HEAD');
+  await toEnd(b); await b.type('<!--SRC-->'); await save(b);
+  await onDisk(ok, fx, '<!--SRC-->', 'p.html');
+  ok('the preview edit is still there', fx.disk('p.html').includes('Hello HEAD'), fx.disk('p.html'));
+}));
+
+add('save flush: nvim removes the frontmatter while a field and a paragraph wait', (b, ok) => md(b, ok, async fx => {
+  await clickEnd(b, await rect(b, '.mb-fm input')); await b.type(' FM'); await para(b); await b.type(' PARA');
+  fx.ex('silent 1,5delete _'); await save(b);
+  await onDisk(ok, fx, 'plain words here PARA');
+  ok('no field is written over the body', !fx.text().includes('title:'), fx.lines());
+  await sleep(1000); // :write bumps changedtick, so the next poll redraws the page: don't type into that
+  await para(b); await b.type(' AFTER');
+  ok('and later edits still arrive', await until(() => fx.text().includes('AFTER')), fx.lines());
+}, DOC));
+
+add('save flush: a field, a paragraph, and a change in nvim meanwhile', (b, ok) => md(b, ok, async fx => {
+  await clickEnd(b, await rect(b, '.mb-fm input')); await b.type(' FM'); await para(b); await b.type(' PARA');
+  fx.ex("call setline(line('$'), 'from nvim')"); await save(b);
+  await onDisk(ok, fx, 'title: One FM');
+  await onDisk(ok, fx, 'plain words here PARA');
+  await onDisk(ok, fx, 'from nvim');
+}, DOC));
+
+add('save flush: HTML changed in nvim while two elements wait: nothing lands on the wrong one', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  const h = await frameRect(b, 'h1'), li = await frameRect(b, 'li');
+  await clickEnd(b, h); await b.type(' HEAD'); await clickEnd(b, li); await b.type(' ITEM');
+  fx.ex("call append(search('<body>', 'w'), '<h2>new</h2>')"); await save(b);
+  await onDisk(ok, fx, 'Hello HEAD', 'p.html');
+  await sleep(1000);
+  const disk = fx.disk('p.html'), text = fx.text();
+  ok('the other elements are untouched', disk.includes('<h2>new</h2>') && text.includes('<li>two</li>') && /<li>one( ITEM)?<\/li>/.test(text) && text.includes('<p>Some <b>bold</b> text'), text);
+}));
