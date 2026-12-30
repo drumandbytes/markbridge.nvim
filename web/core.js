@@ -625,6 +625,7 @@
     const lead = (v.match(/^(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')/) || [''])[0];
     const tail = comment ? (v.slice(lead.length).match(/\s+#.*$/) || [''])[0] : '';
     const s = v.slice(0, v.length - tail.length), t = s.trim();
+    // shortcut: a bracketed value that is invalid YAML inside (`[>]`) is left unquoted; parse the inside if it matters
     const misread = /:[ \t]|:$|[ \t]#|^[#,\]}&*!|>'"%@`]|^[-?:]([ \t]|$)|^\[(?!.*\]$)|^\{(?!.*\}$)/.test(t);
     return (misread && !quoted.test(t) ? JSON.stringify(s) : s) + tail;
   }

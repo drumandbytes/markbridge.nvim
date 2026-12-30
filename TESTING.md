@@ -98,4 +98,5 @@ disk (save) or the buffer (undo, refresh). Run it in Safari too.
 - [ ] Type in a paragraph, then in the source panel, save: both stay
 - [ ] Two frontmatter fields one after the other: both stay; `One: x # y` in a title is written in quotes
 - [ ] The hide-source button lights up and goes out; in Safari the pencil button is lit while editing is allowed
-
+- [ ] Cmd/Ctrl+S, then keep typing in a stylesheet, the source panel and a new block (Enter): all stays
+- [ ] A frontmatter value in quotes shows its quotes after a redraw; typing after the closing quote keeps them as literal text
