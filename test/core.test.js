@@ -257,6 +257,9 @@ test('frontmatter values YAML would misread are quoted, the rest are left as typ
   for (const v of ['One: x # y', 'ends:', '# no', '- item', '*star', '"open', '[Draft] x', '@me']) assert.equal(C.yamlScalar(v), JSON.stringify(v));
   assert.equal(C.yamlScalar('false # wip', 'true # wip'), 'false # wip', 'a comment the line had stays a comment');
   assert.equal(C.yamlScalar('a: b # wip', 'true # wip'), '"a: b" # wip');
+  assert.equal(C.yamlScalar('true # done', 'true # wip'), 'true # done', 'an edited comment stays a comment');
+  assert.equal(C.yamlScalar('"a # b"', '"x" # wip'), '"a # b"', 'a # inside quotes is not a comment');
+  for (const v of [' @me', ' [', 'a:\tb', 'a\t#b', '[a}', '{a]']) assert.equal(C.yamlScalar(v), JSON.stringify(v));
 });
 
 test('block ranges exist on lists, quotes, rules and fences', () => {

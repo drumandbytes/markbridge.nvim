@@ -621,10 +621,12 @@
   function yamlScalar(v, old = '') {
     const quoted = /^("(\\.|[^"\\])*"|'(''|[^'])*')$/;
     const comment = /^["']/.test(old) ? (old.match(/["'](\s+#.*)$/) || [])[1] : (old.match(/\s+#.*$/) || [])[0];
-    const tail = comment && v.endsWith(comment) ? comment : '';
-    const s = v.slice(0, v.length - tail.length);
-    const misread = /: |:$| #|^[#,\]}&*!|>'"%@`]|^[-?:]( |$)|^[\[{](?!.*[\]}]$)/.test(s);
-    return (misread && !quoted.test(s) ? JSON.stringify(s) : s) + tail;
+    // with a comment on the line already, the first ` #` after any quoted start begins the new one
+    const lead = (v.match(/^(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')/) || [''])[0];
+    const tail = comment ? (v.slice(lead.length).match(/\s+#.*$/) || [''])[0] : '';
+    const s = v.slice(0, v.length - tail.length), t = s.trim();
+    const misread = /:[ \t]|:$|[ \t]#|^[#,\]}&*!|>'"%@`]|^[-?:]([ \t]|$)|^\[(?!.*\]$)|^\{(?!.*\}$)/.test(t);
+    return (misread && !quoted.test(t) ? JSON.stringify(s) : s) + tail;
   }
 
   // Where `old` sits in `ls` now (nearest to `near` when it appears more than once), or -1.

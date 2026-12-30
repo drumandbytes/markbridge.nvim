@@ -12,7 +12,7 @@
   let pending = null, inflight = false, queue = Promise.resolve(), fails = 0;
   let ghost = null, rawEdit = null, ft = 'markdown', srcDirty = false;
 
-  // Edits typed but not sent yet: key -> the debounce timer and what it will do. Save, undo and refresh run them all at once.
+  // Edits typed but not sent yet: key -> the debounce timer and what it will do.
   const waiting = new Map();
   const drop = key => { const w = waiting.get(key); if (w) { clearTimeout(w.t); waiting.delete(key); } return w; };
   const now = key => drop(key)?.run();
@@ -151,7 +151,8 @@
   const vnote = document.createElement('div');
   vnote.className = 'note'; vnote.hidden = true;
   pvWrap.append(vnote, pv);
-  let shownSrc = null, viewMap = [], depVer = {}, viewEl = null;
+  let shownSrc = null, viewMap = [], depVer = {}, viewEl = null, viewDoc = null;
+  let viewQ = 0, redraw = false; // preview edits not done yet, and a redraw held back for them
   const css = {}; // stylesheet path or URL -> { id, tick, lines, modified, imports } (local) | { remote, text } | { missing }
   let remoteMode = 'ask', safariEdit = false;
   const SAFARI = /^((?!chrome|chromium|android).)*safari/i.test(navigator.userAgent);
@@ -185,9 +186,31 @@
   const cleanHref = h => h.split(/[?#]/)[0];
   const dirty = () => modified || Object.values(css).some(c => c.modified);
 
+  // What each source pane last had in common with the buffer: its own edit is the difference from this, not from `lines`.
+  let srcBase = '', mdBase = '';
+  // That edit, moved down or up past changes made to the buffer above it meanwhile.
+  function paneDiff(base, v) {
+    const a = base.split('\n'), d = C.diffLines(a, v.split('\n')), u = d && C.diffLines(a, lines);
+    if (u && d.s >= u.e) { const by = u.lines.length - u.old.length; d.s += by; d.e += by; }
+    return d;
+  }
+
+  // Replace a pane's text, keeping the caret on the characters it was between.
+  function setPane(ta, text) {
+    const v = ta.value, [a, b] = [ta.selectionStart, ta.selectionEnd], n = Math.min(v.length, text.length);
+    let p = 0, q = 0;
+    while (p < n && v[p] === text[p]) p++;
+    while (q < n - p && v[v.length - 1 - q] === text[text.length - 1 - q]) q++;
+    const at = x => (x <= p ? x : x >= v.length - q ? x + text.length - v.length : Math.min(x, text.length - q));
+    ta.value = text;
+    ta.setSelectionRange(at(a), at(b));
+  }
+
   function syncSource() {
+    if (waiting.has('src')) return; // never over typed text
     const src = ed('src').ta, text = lines.join('\n');
-    if (src.value !== text) { const [a, b] = [src.selectionStart, src.selectionEnd]; src.value = text; src.setSelectionRange(a, b); }
+    if (src.value !== text) setPane(src, text);
+    srcBase = text;
   }
 
   function renderFile() {
@@ -204,13 +227,14 @@
   function showFile(text) {
     if (text === shownSrc) return;
     shownSrc = text;
+    viewDoc = null; redraw = false; // edits still held by the old document have stale element numbers
     const { els, aug } = C.scanHtml(text);
     viewMap = els;
     const y = pv.contentWindow ? pv.contentWindow.scrollY : 0;
     vnote.hidden = true;
     pv.setAttribute('sandbox', SAFARI && safariEdit ? 'allow-same-origin allow-scripts' : 'allow-same-origin');
     load(pv, aug, d => {
-      wireView(y);
+      wireView(y, text, els);
       discoverCss();
       // the height the old position needs may only come with the stylesheets and images
       d.addEventListener('load', () => { if (d.defaultView.scrollY < y) d.defaultView.scrollTo(0, y); }, { capture: true, signal: scrolled(d) });
@@ -231,9 +255,10 @@
     updateBar();
   }
 
-  function wireView(y) {
+  function wireView(y, src, els) { // what this document was drawn from; lines may have moved on while it loaded
     const d = pv.contentDocument;
     if (!d || !d.body) return;
+    viewDoc = d; drawn.set(d, els.length);
     pv.contentWindow.scrollTo(0, y);
     const st = d.createElement('style'); // preview chrome only: never part of the source
     st.textContent = '[contenteditable="true"]{cursor:text;outline-offset:2px}[contenteditable="true"]:hover{outline:1px dashed #4493f8}[contenteditable="true"]:focus{outline:2px solid #4493f8}';
@@ -247,7 +272,11 @@
       vnote.append(on);
       return;
     }
-    for (const el of d.querySelectorAll('[data-mb]')) if (C.htmlEditable(el, viewMap)) el.contentEditable = 'true';
+    for (const el of d.querySelectorAll('[data-mb]')) {
+      if (!C.htmlEditable(el, els)) continue;
+      el.contentEditable = 'true';
+      sent.set(el, inner(src, els[+el.dataset.mb]));
+    }
     wireEditing(d);
     d.addEventListener('input', ev => {
       const el = ev.target.closest && ev.target.closest('[contenteditable="true"]');
@@ -280,30 +309,55 @@
     });
   }
 
+  const drawn = new WeakMap(); // document -> how many elements it was drawn with
+  const sent = new WeakMap(); // element -> its source as drawn or last sent
+  const inner = (t, m) => m && t.slice(m.openEnd, m.closeS);
   function commitView(el) {
+    viewQ++;
     queue = queue.then(async () => {
       try {
-        if (!el || !el.isConnected) return;
+        if (!el.isConnected) return;
         const text = lines.join('\n'), info = viewMap[+el.dataset.mb];
+        const old = el.ownerDocument !== viewDoc; // redrawn meanwhile: fine while the element is still the same one
+        // On the current page too: it may have been drawn before an edit of this element from the old one arrived.
+        if ((old && drawn.get(el.ownerDocument) !== viewMap.length) || (text === shownSrc && sent.get(el) !== inner(text, info))) {
+          redraw = true;
+          return note('the page was redrawn under your edit: not applied');
+        }
+        if (old) redraw = true;
         if (text !== shownSrc || !info) return status('the source changed under your edit: not applied', true);
         const ns = C.spliceInner(text, info, C.htmlInner(el, text.slice(info.openEnd, info.closeS)));
         const d = C.diffLines(lines, ns.split('\n'));
         if (!d || !(await send(d.s, d.e, d.old, d.lines))) return;
+        sent.set(el, inner(ns, C.scanHtml(ns).els[+el.dataset.mb]));
         if (lines.join('\n') !== ns) return renderFile(); // nvim changed it meanwhile: start from its version
         const re = C.scanHtml(ns);
         const same = re.els.length === viewMap.length; // markup added or removed inside: ranges shift, so redraw
+        if (!same) { // renumber what follows, so a waiting edit still finds its element; redraw after the last one
+          redraw = true;
+          const by = re.els.length - viewMap.length;
+          // an edit from the old page: renumber the page drawn since then too
+          for (const h of new Set([el, viewDoc?.querySelector(`[data-mb="${el.dataset.mb}"]`)])) {
+            if (h) for (const o of h.ownerDocument.querySelectorAll('[data-mb]')) if (!h.contains(o) && h.compareDocumentPosition(o) & 4) o.dataset.mb = +o.dataset.mb + by;
+          }
+        }
         shownSrc = ns; viewMap = re.els;
         if (document.activeElement !== ed('src').ta) syncSource();
-        if (!same) { shownSrc = null; showFile(ns); }
-      } finally { if (!waiting.has(viewEl)) srcDirty = false; }
+      } finally {
+        if (!--viewQ && redraw && ![...waiting.keys()].some(k => k.nodeType)) { shownSrc = null; showFile(lines.join('\n')); }
+        if (!waiting.has(viewEl)) srcDirty = false;
+      }
     });
   }
 
   // The source pane: the changed lines only, so nvim's undo and cursor stay put.
   function pushSrc() {
+    for (const k of [...waiting.keys()]) if (k.nodeType) now(k); // page edits first: the redraw below would drop them
+    const v = ed('src').ta.value, base = srcBase;
+    srcBase = v;
     queue = queue.then(async () => {
-      const d = C.diffLines(lines, ed('src').ta.value.split('\n'));
-      if (d) await send(d.s, d.e, d.old, d.lines);
+      const d = paneDiff(base, v);
+      if (d) { if (await send(d.s, d.e, d.old, d.lines)) syncSource(); else if (srcBase === v) srcBase = base; }
       showFile(lines.join('\n'));
       if (!waiting.has('src')) srcDirty = false;
     });
@@ -350,20 +404,24 @@
     document.documentElement.style.setProperty('--msw', (mpos.w || 480) + 'px');
     document.documentElement.style.setProperty('--msh', (mpos.h || 300) + 'px');
     keep.set('markbridge-msrc', JSON.stringify(mpos));
-    if (on) mdSync(true);
+    if (on) mdSync();
     updateBar();
   };
-  const mdSync = force => {
+  const mdSync = () => {
+    if (waiting.has('md')) return; // never over typed text
     const text = lines.join('\n');
-    if (mta.value !== text && (force || document.activeElement !== mta || !srcDirty)) { const [a, b] = [mta.selectionStart, mta.selectionEnd]; mta.value = text; mta.setSelectionRange(a, b); }
+    if (mta.value !== text) { const [a, b] = [mta.selectionStart, mta.selectionEnd]; mta.value = text; mta.setSelectionRange(a, b); }
+    mdBase = text;
   };
   function pushMd() {
+    now('doc'); // the page edit first: the render below would drop it
+    const v = mta.value, base = mdBase;
+    mdBase = v;
     queue = queue.then(async () => {
       try {
-        const d = C.diffLines(lines, mta.value.split('\n'));
+        const d = paneDiff(base, v);
         if (!d) return;
-        const ok = await send(d.s, d.e, d.old, d.lines);
-        if (ok === true) render(); else mdSync(true);
+        if (await send(d.s, d.e, d.old, d.lines)) render(); else if (mdBase === v) mdBase = base;
       } finally { if (!waiting.has('md')) srcDirty = false; }
     });
   }
@@ -705,7 +763,6 @@
   function render() {
     doc.hidden = ft === 'html'; file.hidden = ft !== 'html';
     mset();
-    updateBar();
     if (ft === 'html') return renderFile();
     const fm = C.frontmatterEnd(lines);
     const src = lines.map((l, i) => (i < fm ? '' : l)).join('\n'); // blank, not drop: keeps line numbers aligned
@@ -763,7 +820,8 @@
       if (r.ok) {
         lines.splice(s, e - s, ...nl);
         tick = j.tick;
-        status('synced ' + new Date().toLocaleTimeString());
+        mdSync(); // the source panel follows edits made in the page
+        if (Date.now() > noted) status('synced ' + new Date().toLocaleTimeString());
         return true;
       }
       tick = j.tick; bufId = j.id; lines = j.lines; pending = null; rawEdit = null;
@@ -1272,8 +1330,11 @@
   // ---- frontmatter fields ------------------------------------------------------------------
   function fmInput(input) {
     later(input, 500, () => {
-      const i = +input.dataset.i, key = input.dataset.key;
+      const key = input.dataset.key;
+      now('doc'); // a paragraph edit goes first: a merge with nvim redraws the page and would drop it
       queue = queue.then(async () => {
+        const i = C.frontmatterFields(lines).find(f => f.key === key && f.editable)?.i; // nvim may have moved it
+        if (i === undefined) return note(`the field "${key}" is gone in nvim: not applied`);
         const nl = `${key}: ${C.yamlScalar(input.value, lines[i].slice(key.length + 1).trim())}`;
         if (lines[i] !== nl) await send(i, i + 1, [lines[i]], [nl]);
       });
@@ -1353,7 +1414,7 @@
       return mset();
     }
     if (/^l(row|col|hide|reset)$/.test(f)) {
-      if (L) f === 'lhide' ? L.setHidden(!L.hidden) : L.layout(f === 'lreset' ? 'reset' : f === 'lrow' ? 'row' : 'col');
+      if (L) { if (f === 'lhide') L.setHidden(!L.hidden); else L.layout({ lrow: 'row', lcol: 'col', lreset: 'reset' }[f]); }
       return updateBar();
     }
     if (f === 'sedit') return toggleSafariEdit();
@@ -1379,6 +1440,7 @@
   // Writes the buffer with :write. Edits only change the buffer, so this is the page's save.
   async function save() {
     await sendAll();
+    if (!dlg.hidden) return note('not saved: answer the dialog first'); // an edit just met a conflict
     try {
       const r = await fetch('/save', { method: 'POST', headers: H, body: JSON.stringify({ id: bufId }) });
       const j = await r.json();
