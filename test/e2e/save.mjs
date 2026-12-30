@@ -159,3 +159,47 @@ add('save flush: HTML changed in nvim while two elements wait: nothing lands on 
   const disk = fx.disk('p.html'), text = fx.text();
   ok('the other elements are untouched', disk.includes('<h2>new</h2>') && text.includes('<li>two</li>') && /<li>one( ITEM)?<\/li>/.test(text) && text.includes('<p>Some <b>bold</b> text'), text);
 }));
+
+const holdPoll = b => b.eval(() => { const f = window.fetch; window.fetch = (u, o) => String(u).startsWith('/state') ? new Promise(() => {}) : f(u, o); });
+
+add('save flush: a bracketed frontmatter value, continued after a pause', (b, ok) => md(b, ok, async fx => {
+  const set = v => b.eval(x => { const i = document.querySelector('.mb-fm input'); i.focus(); i.value = x; i.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+  await holdPoll(b); // the redraw it brings is a separate matter: Safari can move the second value into another field
+  await set('[Draft]');
+  ok('the first part reaches nvim', await until(() => fx.lines()[1] === 'title: [Draft]'), fx.lines());
+  await sleep(700);
+  await set('[Draft] My post'); await save(b);
+  await onDisk(ok, fx, 'title: "[Draft] My post"');
+}, DOC));
+
+// :write bumps changedtick. With the poll held back, the page is sure to send the old one.
+const saveAndHoldPoll = async (b, fx, text, file) => {
+  await holdPoll(b);
+  await save(b);
+  await until(() => fx.disk(file).includes(text));
+  await sleep(300);
+};
+
+add('save flush: a new line in the source panel straight after a save', (b, ok) => md(b, ok, async fx => {
+  await sourcePanel(b); await b.type('ONE');
+  await saveAndHoldPoll(b, fx, 'ONE', 'doc.md');
+  await b.press('Enter'); await b.type('TWO'); await save(b);
+  await onDisk(ok, fx, 'ONE\nTWO');
+}, DOC));
+
+add('save flush: a new block typed straight after a save', (b, ok) => md(b, ok, async fx => {
+  await para(b); await b.type(' ONE');
+  await saveAndHoldPoll(b, fx, ' ONE', 'doc.md');
+  await b.press('Enter'); await b.type('brand new'); await save(b);
+  await onDisk(ok, fx, 'brand new');
+}, DOC));
+
+add('save flush: typing in a stylesheet straight after a save', (b, ok) => html(b, ok, async fx => {
+  await clickText(b, 'button.ptab', 'a.css');
+  await until(() => b.eval(() => !!document.querySelector('textarea[aria-label="a.css"]')?.value));
+  await b.eval(() => { const t = document.querySelector('textarea[aria-label="a.css"]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+  await b.type('/*ONE*/');
+  await saveAndHoldPoll(b, fx, '/*ONE*/', 'a.css');
+  await b.type('/*TWO*/'); await save(b);
+  await onDisk(ok, fx, '/*ONE*//*TWO*/', 'a.css');
+}));
