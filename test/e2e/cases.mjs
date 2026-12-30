@@ -321,13 +321,7 @@ add('html: block menu - list item, table column, move, delete', (b, ok) => html(
 
 add('html: edit link and image attributes, insert an image', (b, ok) => html(b, ok, async fx => {
   const a = await frameRect(b, 'a'); await b.click(a.x + 5, a.y + a.h / 2, 2);
-  const dbl = await until(() => b.eval(() => !document.getElementById('ap').hidden), 2500);
-  ok('double click on a link opens its popover (synthetic double clicks are unreliable on Firefox and Linux Chromium: the menu path is tested instead)', dbl || b.name === 'firefox' || process.platform === 'linux');
-  if (!dbl) { // the same popover through the block menu
-    await hover(b, await frameRect(b, 'a')); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
-    ok('the block menu lists the link', await clickText(b, '#fhnd .menu button', 'Edit link'));
-    await until(() => b.eval(() => !document.getElementById('ap').hidden));
-  }
+  ok('double click on a link opens its popover', await until(() => b.eval(() => !document.getElementById('ap').hidden)));
   await b.eval(() => { const i = document.querySelectorAll('#ap input'); i[0].value = 'https://new.example/x?a=1&b=2'; i[1].value = ''; });
   await b.eval(() => [...document.querySelectorAll('#ap .row button')].find(x => x.textContent === 'Apply').click());
   ok('href is set with & escaped, an emptied title is removed, other markup stays',
