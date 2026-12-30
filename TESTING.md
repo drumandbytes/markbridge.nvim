@@ -13,7 +13,7 @@ protection of unsaved buffers, and retargeting. Both run in CI.
 headless Neovim, and checks the buffer and the files on disk. It covers editing, the block
 menu, tables, lists, conflicts and Resolve, images, remote and local stylesheets, HTML
 files, the pane layout, the markdown source panel and the Safari editing switch. It runs
-about 180 checks per browser. CI runs it for Chromium and Firefox on Linux as a separate `e2e` job that is not a required check; Safari and Brave stay local.
+about 180 checks per browser. CI runs it for Chromium and Firefox on Linux (`e2e`) and for Safari on macOS (`e2e-safari`), both part of the required check; Brave stays local.
 
 ```sh
 npm ci

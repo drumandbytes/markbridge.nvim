@@ -82,6 +82,31 @@ jobs:
         env:
           E2E_SLOW: 2
 
+  # Safari only exists on macOS. It runs through safaridriver.
+  e2e-safari:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
+        with:
+          neovim: true
+          version: stable
+      - run: npm ci
+      - run: sudo safaridriver --enable
+      - name: Safari end-to-end tests
+        run: node test/e2e/run.mjs safari
+        env:
+          E2E_SLOW: 2
+
   zizmor:
     uses: drumandbytes/reusable-actions/.github/workflows/zizmor.yml@v1
 
@@ -110,7 +135,7 @@ jobs:
   required-checks-passed:
     name: Required checks passed
     runs-on: ubuntu-latest
-    needs: [test, changes, e2e, zizmor, commit-lint]
+    needs: [test, changes, e2e, e2e-safari, zizmor, commit-lint]
     if: always()
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
