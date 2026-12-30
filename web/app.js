@@ -1,6 +1,10 @@
 (() => {
   const C = window.MBCore;
-  const T = new URLSearchParams(location.search).get('t');
+  // taken out of the DOM so no document CSS can select it, and out of the address so no Referer carries it
+  const meta = document.querySelector('meta[name=mb-token]');
+  const T = meta && meta.content;
+  meta?.remove();
+  history.replaceState(null, '', location.pathname + location.hash);
   const H = { 'X-Token': T };
   const doc = document.getElementById('doc'), bar = document.getElementById('bar');
 
@@ -45,6 +49,8 @@
   mermaidInit();
 
   const status = (s, warn) => { bar.textContent = s; bar.className = warn ? 'warn' : ''; };
+  let noted = 0;
+  const note = s => { status(s, true); noted = Date.now() + 4000; }; // a warning the next poll must not overwrite at once
 
   const hl = document.createElement('style');
   document.head.append(hl);
@@ -78,21 +84,55 @@
     if (d && d.body) f.style.height = d.documentElement.scrollHeight + 'px';
   }
 
-  function drawFrame(f, src) {
-    if (SAFARI) f.style.pointerEvents = 'none'; // no events reach a script-less frame in WebKit: the wrapper takes the click
-    f.addEventListener('load', () => {
-      sizeFrame(f);
+  // Links keep their address, so every ordinary way of following one is cancelled here, in the page and each
+  // frame document; only linkClick follows, after asking. Deliberate browser actions (context menu, a drag to
+  // the tab bar) are left alone.
+  function guard(node) { // an element, not a document: <img name="addEventListener"> replaces a document's method
+    const on = (type, fn) => node.addEventListener(type, fn, true);
+    const follow = ev => { if (linkClick(ev)) ev.stopPropagation(); };
+    on('click', follow);
+    on('auxclick', ev => { if (ev.button === 1) follow(ev); });
+    on('mousedown', ev => { if (ev.button === 1 && linkAt(ev)) ev.preventDefault(); }); // autoscroll, paste
+    on('keydown', ev => { if (ev.key === 'Enter' && /^(a|area)$/.test(ev.target.localName)) follow(ev); });
+    on('submit', ev => ev.preventDefault()); // a form without action submits to the page itself
+    on('load', ev => { if (/^i?frame$/.test(ev.target.localName) && ev.target !== pv) open(ev.target); }); // frames in a document
+  }
+
+  // A frame in a document, once loaded: usable only if the guard is on it. Not a served SVG (its own sandbox), not
+  // in Safari (a script-less frame gets no events there), and one inside a shadow root never gets this far.
+  function open(f) {
+    const root = !SAFARI && f.contentDocument?.documentElement;
+    f.toggleAttribute('inert', !root);
+    if (!root) return;
+    guard(root);
+    for (const n of root.querySelectorAll('iframe, frame')) open(n); // they loaded before their parent did
+  }
+
+  // Loads an empty page, then moves the parsed nodes in, so nothing waits on an image before the guard is on.
+  function load(f, html, ready, csp = '') {
+    const src = new DOMParser().parseFromString(html, 'text/html');
+    C.box(src);
+    f.onload = () => {
       const d = f.contentDocument;
       if (!d) return;
+      d.replaceChild(d.importNode(src.documentElement, true), d.documentElement);
+      guard(d.documentElement);
+      ready(d);
+    };
+    f.srcdoc = `<!DOCTYPE html><html><head>${csp}</head></html>`;
+  }
+
+  function drawFrame(f, src) {
+    if (SAFARI) f.style.pointerEvents = 'none'; // no events reach a script-less frame in WebKit: the wrapper takes the click
+    load(f, frameDoc(src), d => {
+      sizeFrame(f);
       new ResizeObserver(() => sizeFrame(f)).observe(d.documentElement);
-      d.addEventListener('click', ev => {
-        const a = ev.target.closest && ev.target.closest('a[href]');
-        if (a && !a.getAttribute('href').startsWith('#')) ev.preventDefault(); // never navigate the preview away
+      d.documentElement.addEventListener('load', () => sizeFrame(f), true); // images and stylesheets arrive after the frame's own load
+      d.documentElement.addEventListener('click', () => {
         const raw = f.closest('.mb-raw');
         if (raw && !getSelection().toString()) editRaw(raw);
       });
     });
-    f.srcdoc = frameDoc(src);
   }
 
   // ---- html files: a page you edit in place, next to its source and stylesheets ---------------------
@@ -112,7 +152,6 @@
   // WebKit delivers no events to a frame whose sandbox forbids scripts, so editing there needs allow-scripts.
   // The meta CSP, first in the document, then blocks every script, inline handler and eval in the user's page.
   const noScripts = '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'">';
-  const frameSrc = aug => SAFARI && safariEdit ? aug.replace(/^(\s*<!doctype[^>]*>)?/i, m => m + noScripts) : aug;
   // One editor (note + textarea) per source tab; tab ids are 'src' and 'css:<path or url>'.
   const eds = {};
   const ed = id => eds[id] || (eds[id] = (() => {
@@ -160,11 +199,21 @@
     const { els, aug } = C.scanHtml(text);
     viewMap = els;
     const y = pv.contentWindow ? pv.contentWindow.scrollY : 0;
-    pv.onload = () => { wireView(y); discoverCss(); };
     vnote.hidden = true;
     pv.setAttribute('sandbox', SAFARI && safariEdit ? 'allow-same-origin allow-scripts' : 'allow-same-origin');
-    pv.srcdoc = frameSrc(aug);
+    load(pv, aug, d => {
+      wireView(y);
+      discoverCss();
+      // the height the old position needs may only come with the stylesheets and images
+      d.addEventListener('load', () => { if (d.defaultView.scrollY < y) d.defaultView.scrollTo(0, y); }, { capture: true, signal: scrolled(d) });
+    }, SAFARI && safariEdit ? noScripts : '');
   }
+
+  const scrolled = d => { // aborts once the user scrolls for themself
+    const c = new AbortController();
+    for (const t of ['wheel', 'mousedown', 'keydown']) d.addEventListener(t, () => c.abort(), { once: true });
+    return c.signal;
+  };
 
   function toggleSafariEdit() {
     safariEdit = !safariEdit;
@@ -215,8 +264,6 @@
       d.execCommand('insertText', false, ev.clipboardData.getData('text/plain'));
     });
     d.addEventListener('click', ev => {
-      const a = ev.target.closest && ev.target.closest('a[href]');
-      if (a && !a.getAttribute('href').startsWith('#')) ev.preventDefault(); // never navigate the preview away
       const el = ev.target.closest && ev.target.closest('[data-mb]');
       if (el && viewMap[+el.dataset.mb] && bufId >= 0) {
         const line = C.lineOf(shownSrc, viewMap[+el.dataset.mb].s) + 1;
@@ -656,7 +703,11 @@
     if (ft === 'html') return renderFile();
     const fm = C.frontmatterEnd(lines);
     const src = lines.map((l, i) => (i < fm ? '' : l)).join('\n'); // blank, not drop: keeps line numbers aligned
-    doc.innerHTML = (fm ? frontmatterHtml() : '') + md.render(src);
+    const parsed = document.createElement('template'); // inert until inserted
+    parsed.innerHTML = (fm ? frontmatterHtml() : '') + md.render(src);
+    C.defuse(parsed.content);
+    C.box(parsed.content);
+    doc.replaceChildren(parsed.content);
     C.taskify(document, doc);
     for (const el of doc.querySelectorAll('[data-s]')) {
       const k = C.kind(el, lines);
@@ -679,6 +730,8 @@
     ghost = null;
     rawEdit = null;
   }
+
+  guard(document.body);
 
   function frontmatterHtml() {
     const rows = C.frontmatterFields(lines).map(f => f.editable
@@ -1015,6 +1068,152 @@
       ]);
   }
 
+  // ---- links: a plain click stays an edit, Cmd/Ctrl+click follows -----------------------------------
+  // It walks the event's path, not target.closest: a <form> field named "closest" must not hide a link.
+  // A link drawn by <use> is not in the event's path, so look in what it draws. The prototypes are called
+  // directly: a document can replace these methods by naming an element after them. A <use> that draws several
+  // links counts as the first.
+  const drawnLink = use => {
+    const id = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').slice(1);
+    const t = Document.prototype.getElementById.call(use.ownerDocument, id);
+    return t && (Element.prototype.closest.call(t, 'a') || Element.prototype.querySelector.call(t, 'a'));
+  };
+  const linkAt = ev => {
+    for (let a of ev.composedPath()) {
+      if (a.localName === 'use') a = drawnLink(a) || a;
+      if (a.localName !== 'a' && a.localName !== 'area' && a.namespaceURI !== 'http://www.w3.org/1998/Math/MathML') continue;
+      // animVal: <set> and <animate> change where an SVG link leads
+      const href = (a.href?.animVal || a.getAttribute('href')) ?? a.getAttribute('xlink:href');
+      if (href != null) return { a, href };
+    }
+    return null;
+  };
+  // True when the event was a follow, so nothing else acts on it.
+  function linkClick(ev) {
+    const l = linkAt(ev);
+    if (!l) {
+      if (ev.composedPath().some(n => n.localName === 'use')) ev.preventDefault(); // it may draw a link drawnLink can't find
+      return false;
+    }
+    ev.preventDefault();
+    const { a, href } = l, d = a.ownerDocument;
+    // only a plain click edits: every other way the browser would follow a link asks
+    const mod = ev.type === 'keydown' || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button === 1 || !ev.detail;
+    if (href.startsWith('#')) { // no question: it only scrolls. A plain click in editable or raw-block content edits instead
+      if (!mod && (a.isContentEditable || (d !== document && d !== pv.contentDocument))) return false;
+      jump(d, href.slice(1));
+      return true;
+    }
+    if (!mod) return false;
+    follow(href);
+    return true;
+  }
+
+  function jump(d, frag) {
+    let id = frag;
+    try { id = decodeURIComponent(frag); } catch {}
+    const slug = h => h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+    if (!id) return (d === pv.contentDocument ? pv.contentWindow : window).scrollTo(0, 0);
+    for (const root of d === document ? [doc] : [d, doc]) { // a raw HTML block can point at a markdown heading
+      const q = CSS.escape(id), used = new Set();
+      const byId = root.querySelector(`[id="${q}"], a[name="${q}"]`);
+      // GitHub numbers repeated headings: setup, setup-1, setup-2
+      const el = byId || [...root.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(h => {
+        const base = slug(h);
+        let s = base;
+        for (let n = 1; used.has(s); n++) s = `${base}-${n}`;
+        used.add(s);
+        return s === id;
+      });
+      if (el) return el.scrollIntoView({ block: 'start' });
+    }
+    note('no heading or id #' + id);
+  }
+
+  // The question about a link is a modal <dialog> inside a closed shadow root: in the top layer, and out of reach
+  // of the document's CSS. The host's inline !important beats any rule that names it; `all` leaves direction out.
+  const ASKED = 'markbridge-links'; // what opens without asking, see C.trusted
+  const trustList = () => { try { const v = JSON.parse(keep.get(ASKED)); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const askHost = document.createElement('div');
+  askHost.style.cssText = 'all: initial !important; direction: ltr !important; display: block !important';
+  const shade = askHost.attachShadow({ mode: 'closed' });
+  // no var(): custom properties cross into a shadow root. The path reads in stored order, whatever bidi marks it holds.
+  shade.innerHTML = `<style>
+    dialog { box-sizing: border-box; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 20px; border: 1px solid GrayText; border-radius: 10px; background: Canvas; color: CanvasText; font: 14px/1.5 system-ui, sans-serif; }
+    dialog::backdrop { background: rgb(0 0 0 / .4); }
+    h2 { margin: 0 0 8px; font-size: 16px; }
+    pre, .t { unicode-bidi: bidi-override; direction: ltr; overflow-wrap: anywhere; font: 13px/1.5 monospace; }
+    pre { white-space: pre-wrap; margin: 0 0 12px; max-height: 40vh; overflow: auto; }
+    fieldset { margin: 0; padding: 8px 0 0; border: 0; border-top: 1px solid GrayText; }
+    label { display: block; cursor: pointer; }
+    .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    button { font: inherit; padding: 4px 14px; }
+  </style><dialog aria-labelledby="q"></dialog>`;
+  document.documentElement.append(askHost);
+  document.documentElement.style.setProperty('zoom', '1', 'important'); // zoom multiplies into the dialog, whatever the host sets
+  const box = shade.querySelector('dialog');
+  box.addEventListener('keydown', ev => ev.stopPropagation()); // Escape closes this one, not a conflict dialog behind it
+
+  // Runs `open` now if the target is trusted, else after the user presses Open.
+  function ask(kind, target, open) {
+    if (C.trusted(trustList(), kind, target)) return open();
+    if (box.open) return;
+    const scope = C.trustScope(kind, target);
+    const choice = (value, label, on) => `<label><input type="radio" name="trust" value="${esc(value)}"${on ? ' checked' : ''}> ${label}</label>`;
+    box.style.colorScheme = resolved();
+    box.innerHTML = `<h2 id="q">${kind === 'web' ? 'Open link in a new tab?' : 'Open file in Neovim?'}</h2><pre>${esc(target)}</pre>`
+      + '<fieldset disabled><legend>Do not ask again</legend>' + choice('', 'keep asking', true)
+      + choice(`${kind}:${target}`, `for this ${kind === 'web' ? 'URL' : 'file'}`)
+      + (scope ? choice(scope.entry, `${scope.label} <span class="t">${esc(scope.of)}</span>`) : '')
+      + choice('all', 'for all links and files, at your own risk')
+      + '</fieldset><div class="row"><button class="cancel">Cancel</button><button class="go" disabled>Open</button></div>';
+    const go = box.querySelector('.go');
+    box.querySelector('.cancel').addEventListener('click', () => box.close());
+    go.addEventListener('click', () => {
+      const v = box.querySelector('input:checked').value;
+      if (v) keep.set(ASKED, JSON.stringify([...trustList(), v]));
+      box.close();
+      open(); // inside the click, so no popup blocker stops the new tab
+    });
+    box.showModal();
+    const choices = box.querySelector('fieldset'); // of this question: a later one replaces it
+    box.querySelector('.cancel').focus(); // Enter right after the Cmd+click cancels
+    // the second click of a double click must not land on Open, or pick "all links" unnoticed
+    setTimeout(() => { go.disabled = false; choices.disabled = false; }, 600);
+  }
+  const relink = document.getElementById('relink');
+  relink.addEventListener('click', () => { keep.set(ASKED, '[]'); relink.textContent = 'Done: every link asks again'; });
+
+  // never replace an open dialog: a conflict dialog holds the only copy of your edit
+  const refuse = why => (dlg.hidden ? openDlg('Link not opened', `<p class="target">${esc(why)}</p>`, [{ label: 'OK', primary: true, run: () => {} }]) : note(why));
+  async function postFollow(body) {
+    try {
+      const r = await fetch('/follow', { method: 'POST', headers: H, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (r.ok) return j;
+      refuse(j.error || 'could not open');
+    } catch { refuse('Neovim did not answer'); }
+  }
+
+  async function follow(raw) {
+    const href = raw.replace(/[\t\n\r]/g, '').trim(); // the URL parser drops these, so check what it will see
+    if (!LOCAL(href)) {
+      let u;
+      try { u = new URL(href); } catch {}
+      if (!u || !/^(https?|mailto):$/.test(u.protocol)) return refuse(`Only web, mail and local links open from here: ${href}`);
+      return ask('web', u.href, () => { window.open(u.href, '_blank', 'noopener,noreferrer'); });
+    }
+    const id = bufId; // the file the link is in: nvim may switch while we wait
+    // unsent edits must reach nvim before it switches files, or they land in the new one
+    await settle();
+    for (let i = 0; srcDirty || fmTimer || inflight; i++) {
+      if (i === 100) return refuse('Your last edit has not reached Neovim yet, try the link again');
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const j = await postFollow({ id, href });
+    if (j) ask('local', j.path, () => { postFollow({ id, href, path: j.path }); }); // the path Neovim resolved, not the href
+  }
+
   // ---- fenced code, mermaid, display math: click to edit the source -----------------------
   function editRaw(el) {
     if (rawEdit || !el.isConnected) return;
@@ -1043,7 +1242,7 @@
     };
     ta.addEventListener('input', () => {
       fit(); clearTimeout(t); t = setTimeout(push, 500);
-      if (live) live.srcdoc = frameDoc(ta.value);
+      if (live) drawFrame(live, ta.value);
     });
     ta.addEventListener('keydown', ev => { if (ev.key === 'Escape') ta.blur(); });
     ta.addEventListener('blur', () => {
@@ -1196,7 +1395,7 @@
   }
 
   const help = document.getElementById('help');
-  const toggleHelp = () => { help.hidden = !help.hidden; };
+  const toggleHelp = () => { help.hidden = !help.hidden; relink.textContent = 'Ask again for every link'; };
   help.addEventListener('click', ev => { if (ev.target === help || ev.target.closest('.close')) help.hidden = true; });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape' && !help.hidden) help.hidden = true;
@@ -1376,7 +1575,7 @@
         if (typeof j.modified === 'boolean' && j.modified !== modified) { modified = j.modified; showSaved(); }
         if (!!j.disk_changed !== diskChanged) { diskChanged = !!j.disk_changed; showSaved(); }
         if (j.disk_changed) status('file changed on disk: Resolve', true);
-        else if (!pending) status('synced');
+        else if (!pending && Date.now() > noted) status('synced');
         if (j.cursor && j.cursor !== lastCursor) { lastCursor = j.cursor; if (!document.activeElement.isContentEditable) scrollTo(j.cursor); }
       } catch {
         fails++;

@@ -4,7 +4,7 @@ local uv = vim.uv
 local M = {}
 
 local ROOT = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))))
-local TYPES = { svg = 'image/svg+xml', js = 'application/javascript', mjs = 'application/javascript', css = 'text/css', json = 'application/json', woff2 = 'font/woff2', html = 'text/html; charset=utf-8' }
+local TYPES = { svg = 'image/svg+xml', js = 'application/javascript', mjs = 'application/javascript', css = 'text/css', json = 'application/json', woff2 = 'font/woff2' }
 local IMAGES = { png = 'image/png', jpg = 'image/jpeg', jpeg = 'image/jpeg', gif = 'image/gif', webp = 'image/webp', svg = 'image/svg+xml' }
 -- Served from the previewed file's folder: what an HTML file links to besides images.
 local FILES = vim.tbl_extend('force', IMAGES, { css = 'text/css', woff2 = 'font/woff2', woff = 'font/woff', ttf = 'font/ttf', otf = 'font/otf' })
@@ -122,6 +122,28 @@ function M.resolve(dir, path)
   return abs, ctype
 end
 
+-- The file a local link of the previewed document points to, or nil and why not. Any file may be named (only Neovim
+-- opens it); a leading / that names nothing on disk means the top of the git repository.
+function M.link(dir, href)
+  local p = href:gsub('[?#].*$', '')
+  if p:match '^%a[%w+.-]*:' or p:match '^//' then return nil, 'only local files can be opened in Neovim' end
+  p = vim.uri_decode(p)
+  if p == '' or p:find '%z' then return nil, 'not a file: ' .. href end
+  local abs
+  if p:sub(1, 1) == '/' then
+    local root = dir and vim.fs.root(dir, '.git')
+    abs = uv.fs_realpath(p) or (root and uv.fs_realpath(root .. p))
+  elseif not dir then
+    return nil, 'this buffer has no file, so a relative link leads nowhere'
+  else
+    abs = uv.fs_realpath(dir .. '/' .. p)
+  end
+  if not abs then return nil, 'no such file: ' .. p end
+  local st = uv.fs_stat(abs) -- nil if the file vanished meanwhile
+  if not st or st.type ~= 'file' then return nil, 'not a file: ' .. abs end
+  return abs
+end
+
 -- Images and stylesheets referenced by the document, from the previewed file's folder only.
 -- The resource policy header keeps other websites from loading them into their pages.
 -- `data` replaces the file's bytes (an unsaved nvim buffer).
@@ -141,11 +163,14 @@ function M.image(client, dir, path, data)
 end
 
 -- The file's name goes into <title> here, so the tab is named before any script runs.
-function M.page(client, name, cookie)
+-- The token goes in a <meta> too: app.js takes it from there, so it never has to stay in the address,
+-- where an <img referrerpolicy="unsafe-url"> would send it to another site.
+function M.page(client, name, cookie, token)
   local html = read(ROOT .. '/web/index.html')
   if not html then return respond(client, '404 Not Found', 'text/plain', 'web/index.html missing') end
   local esc = (name or ''):gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;')
   if esc ~= '' then html = html:gsub('<title>[^<]*</title>', function() return '<title>' .. esc .. ' · markbridge</title>' end, 1) end
+  html = html:gsub('<title>', function() return ('<meta name="mb-token" content="%s">\n<title>'):format(token) end, 1)
   respond(client, '200 OK', 'text/html; charset=utf-8', html, 'Content-Security-Policy: ' .. M.CSP .. '\r\nX-Frame-Options: DENY\r\n' .. (cookie and ('Set-Cookie: %s; Path=/; HttpOnly; SameSite=Strict\r\n'):format(cookie) or ''))
 end
 
