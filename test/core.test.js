@@ -363,3 +363,67 @@ test('every older Font Awesome name points at an icon we ship', () => {
   const have = new Set(['fa6-brands', 'fa6-regular', 'fa-solid', 'fa6-solid'].flatMap(s => Object.keys(load(s).icons)));
   assert.deepEqual(Object.values(load('fa-names')).filter(n => !have.has(n)), []);
 });
+
+test('a <meta http-equiv> in a paragraph is defused and written back unchanged', () => {
+  const src = 'a <meta http-equiv="refresh" content="0;url=https://x.test/"> <kbd><meta http-equiv="refresh"></kbd> b';
+  const { lines, root, blocks } = setup(src);
+  C.defuse(root);
+  assert.equal(root.querySelectorAll('meta[http-equiv="refresh"]').length, 0);
+  const [{ el, k }] = blocks;
+  assert.deepEqual(C.build(el, lines, k), lines);
+});
+
+test('frames in a document are boxed, and written back as they were', () => {
+  const src = 'a <iframe title="t" sandbox="allow-popups" inert="" srcdoc="<template shadowrootmode=&quot;closed&quot;><iframe></iframe></template>"></iframe> <span><iframe src="x.svg"></iframe></span> b';
+  const { lines, root, blocks, doc } = setup(src);
+  const [{ el, k }] = blocks, before = C.build(el, lines, k);
+  C.box(root, new doc.defaultView.DOMParser());
+  const [f, g] = root.querySelectorAll('iframe');
+  for (const x of [f, g]) assert.deepEqual([x.getAttribute('sandbox'), x.hasAttribute('inert')], ['allow-same-origin', true]);
+  assert.match(f.getAttribute('srcdoc'), /shadowrootmode="open".*<iframe sandbox="allow-same-origin" inert=""/);
+  g.removeAttribute('inert'); // as the guard does
+  assert.deepEqual(C.build(el, lines, k), before);
+});
+
+test('a <template> in a paragraph is written back as it was, and one in an SVG does not throw', () => {
+  for (const html of ['<template shadowrootmode="closed"><b>x</b></template>', '<svg><template><g></g></template></svg>']) {
+    const { lines, root, blocks, doc } = setup(`a ${html} b`);
+    const [{ el, k }] = blocks;
+    C.box(root, new doc.defaultView.DOMParser());
+    assert.deepEqual(C.build(el, lines, k), lines);
+  }
+});
+
+test('"do not ask again" matches sites and folders on real boundaries only', () => {
+  const site = C.trustScope('web', 'https://example.com/a').entry, dir = C.trustScope('local', '/a/b/x.md').entry;
+  assert.deepEqual([site, dir], ['site:https://example.com', 'dir:/a/b/']);
+  for (const url of ['https://example.com/other?q=1']) assert.ok(C.trusted([site], 'web', url), url);
+  for (const url of ['http://example.com/', 'https://example.com:8443/', 'https://example.com.evil.test/', 'https://evilexample.com/',
+    'https://sub.example.com/', 'https://example.co/', new URL('https://example.com@evil.test/').href, new URL('https://ex\u0430mple.com/').href]) {
+    assert.ok(!C.trusted([site], 'web', url), url);
+  }
+  for (const path of ['/a/b/y.md', '/a/b/c/d.md']) assert.ok(C.trusted([dir], 'local', path), path);
+  for (const path of ['/a/bc/y.md', '/a/b', '/a/x.md', '/z/a/b/y.md']) assert.ok(!C.trusted([dir], 'local', path), path);
+  assert.ok(!C.trusted(['local:/a/b/x.md'], 'local', '/a/b/x.md2'));
+  assert.ok(!C.trusted(['web:https://example.com/a'], 'web', 'https://example.com/a?b'));
+  assert.ok(!C.trusted(['dir:/a/b', 'web', 'local', 'dir:', null], 'local', '/a/bc'), 'unknown or malformed entries ask');
+  assert.equal(C.trustScope('web', 'mailto:a@example.com'), null);
+  assert.ok(C.trusted(['all'], 'web', 'https://anything.test/') && C.trusted(['all'], 'local', '/etc/hosts'));
+});
+
+test('a srcdoc is boxed as the browser reads it: in standards mode', () => {
+  const { root, doc } = setup('x <iframe></iframe> y');
+  const f = root.querySelector('iframe'), parser = new doc.defaultView.DOMParser();
+  f.setAttribute('srcdoc', '<math><mtext><p><table></table><mglyph><style></math><div><template shadowrootmode=closed>x</template></div></style></mglyph></p></mtext></math>');
+  C.box(root, parser);
+  const seen = parser.parseFromString('<!DOCTYPE html>' + f.getAttribute('srcdoc'), 'text/html');
+  assert.equal(seen.querySelectorAll('template[shadowrootmode=closed]').length, 0);
+});
+
+test('a srcdoc with many leading newlines in a <pre> is still shown', () => {
+  const { root, doc } = setup('x <iframe></iframe> y');
+  const f = root.querySelector('iframe');
+  f.setAttribute('srcdoc', `<pre>${'\n'.repeat(9)}x</pre><iframe></iframe>`);
+  C.box(root, new doc.defaultView.DOMParser());
+  assert.match(f.getAttribute('srcdoc'), /<pre>x<\/pre>/);
+});
