@@ -71,6 +71,30 @@ Shift+7/8/9 numbered/bullet/task list, E inline code, K link, Shift+X strike. Th
 handle left of a top-level block moves, deletes, converts it, or inserts a block
 below. Clicking a block moves the nvim cursor to it.
 
+                                                            *markbridge-links*
+A plain click edits. Cmd+click (macOS) or Ctrl+click follows a link, after a
+dialog that shows the full URL or the resolved file path (Shift, Alt and middle
+click and Enter on a focused link count too). `http`, `https` and
+`mailto` links open in a new browser tab; other schemes are refused. A local
+link opens any file, inside or outside the repository, only in Neovim; a
+leading `/` that names nothing on disk means the top of the git repository, and
+a `#fragment` is ignored. With `follow`, a markdown or html target becomes the
+previewed file. A buffer with unsaved changes is never replaced: the file opens
+in a split. `#anchor` links only scroll the page and do not ask.
+
+The dialog can stop asking: for this URL or file, for every link to a web site,
+for every file in and below a folder, or for all links and files (at your own
+risk). The default is to keep asking. "Ask again for every link" in the help
+panel resets it.
+
+The browser's own actions on a link (the context menu, a drag to the tab bar)
+do not ask.
+
+A frame inside a document can't open windows, submit forms or move the page; a
+framed SVG file, and every such frame in Safari, ignores clicks and keys. A
+frame inside another frame's shadow root ignores them too. Declarative shadow
+roots in an HTML file are not shown.
+
 A bar at the top of the page has formatting buttons, undo and redo (nvim's
 undo), refresh (also re-reads the file from disk) and a help panel (Cmd or
 Ctrl+/).
@@ -116,17 +140,22 @@ shown only in Safari and remembered, or `safari_edit = true` allows editing:
 the frame then gets `allow-scripts`, and a Content-Security-Policy placed first
 in the document blocks every script, inline handler and eval. Scripts in the
 HTML still cannot run. Keep the default when you open untrusted HTML in Safari.
+In Safari, links in raw HTML blocks can't be followed, and links in an HTML
+file only when editing the rendered page is allowed. With it off, Cmd+click may
+open the link without asking.
 
 ==============================================================================
 7. SECURITY                                                *markbridge-security*
 
 The server listens on 127.0.0.1 only (port 6274 by default, a free one if busy).
 Requests that read or write the buffer need a random per-session token (an
-`X-Token` header; the page URL carries it) and our own Host. Images,
-stylesheets and fonts from the previewed file's folder need a cookie that the
-page sets when it loads, because the preview frame fetches them and cannot send
-the header. With `remote_css = 'auto'`
-curl does not follow redirects. The server stops with `:Markbridge stop`, when
-the previewed buffer is closed, or when Neovim exits.
+`X-Token` header) and our own Host. The URL you open carries the token; the
+page then removes it from its address, so no Referer can leak it, and a reload
+is let in by a cookie set with the page. Images, stylesheets and fonts from the
+previewed file's folder need that cookie too, because the preview frame fetches
+them and cannot send the header. Following a local link needs the token; Neovim
+resolves it and opens any regular file it names. With `remote_css = 'auto'` curl
+does not follow redirects. The server stops with `:Markbridge stop`, when the
+previewed buffer is closed, or when Neovim exits.
 
  vim:tw=78:ts=8:ft=help:norl:

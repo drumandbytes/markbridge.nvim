@@ -12,8 +12,8 @@ protection of unsaved buffers, and retargeting. Both run in CI.
 `npm run e2e` drives real browsers with real mouse and keyboard input against a real
 headless Neovim, and checks the buffer and the files on disk. It covers editing, the block
 menu, tables, lists, conflicts and Resolve, images, remote and local stylesheets, HTML
-files, the pane layout, the markdown source panel and the Safari editing switch. It runs
-about 180 checks per browser. CI runs it for Chromium and Firefox on Linux (`e2e`) and for Safari on macOS (`e2e-safari`), both part of the required check; Brave stays local.
+files, the pane layout, the markdown source panel, following links and the Safari editing
+switch. It runs about 390 checks per browser. CI runs it for Chromium and Firefox on Linux (`e2e`) and for Safari on macOS (`e2e-safari`), both part of the required check; Brave stays local.
 
 ```sh
 npm ci
@@ -66,6 +66,7 @@ mermaid block and some math:
 - [ ] Paste a screenshot into a paragraph: file appears under assets/, image shows, markdown link written
 - [ ] Click a block: the nvim cursor moves to its first line
 - [ ] Clicking a checkbox toggles `[ ]` / `[x]`
+- [ ] Cmd/Ctrl+click a web, local and `#heading` link: dialog with the full target, Cancel opens nothing, a plain click edits
 - [ ] HTML file (`:Markbridge` on an .html buffer with a linked local stylesheet, an `@import`, and an https stylesheet): text edits in the preview reach the source and leave other lines alone; Enter makes `<br>`; paste is plain; CSS tabs appear, edits there restyle the preview; edit the CSS in nvim (unsaved) and the preview follows; the remote tab is locked and *Load a read-only copy* works; Save writes both files
 - [ ] A raw `<img onerror=…>` or `javascript:` link in a markdown paragraph does nothing (check the console for a CSP message)
 - [ ] IME composition (for example Japanese or Chinese input) does not split or commit mid-composition
@@ -75,4 +76,8 @@ mermaid block and some math:
 - [ ] Restart nvim with the page open: the page says it is reconnecting, then stopped
 - [ ] HTML view panes: drag the source tab to an edge of the preview (splits), to another pane's tab bar (moves), drag a divider, hide and show the source, reset; reload keeps the layout
 - [ ] Markdown source panel: beside, under, hide, resize by dragging the edge, double-click resets; typing in it reaches nvim and the page re-renders
+- [ ] Safari links: Cmd+click a web link and press Open (the new tab must not be blocked), then with "do not ask again" on, Cmd+click opens it straight away
+- [ ] Safari links: Cmd+click a local link and a `#anchor`; Escape closes the question
+- [ ] Safari links: Shift, Option and middle click and Enter on a focused link all ask
+- [ ] Safari links, rendered HTML page with editing both off and on, and a raw HTML block: try Cmd+click and plain click on a link; note anything that opens without asking
 - [ ] Safari: the rendered HTML page is read-only with a note by default; the pencil button allows editing, survives a reload, and a `<script>` in the page still does nothing

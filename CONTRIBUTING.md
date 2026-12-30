@@ -23,7 +23,7 @@ To try changes, add the checkout to your runtime path (`vim.opt.rtp:prepend('/pa
 - Block conversion logic belongs in `web/core.js` with a test; the network and UI in `web/app.js`; pane and tab behaviour in `web/layout.js`, which must not know about markbridge.
 - Anything that changes the buffer must go through the server's `/edit` (or `/resolve`) so ticks and undo stay correct.
 - Never loosen the request checks (token, `Host`, size limits) without a reason in the PR.
-- A change to the page gets an e2e case in `test/e2e/` (`cases.mjs` or `more.mjs`) that fails without it.
+- A change to the page gets an e2e case in `test/e2e/` (`cases.mjs`, `more.mjs` or `links.mjs`) that fails without it.
 - Update `README.md`, `doc/markbridge.txt` and `TESTING.md` with user-visible changes.
 
 ## Screenshots

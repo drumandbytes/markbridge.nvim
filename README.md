@@ -188,7 +188,7 @@ With an `.html` buffer the page shows the rendered page on the left and the sour
 - **Edit the source.** The text box on the right patches only the changed lines of your buffer.
 - **Stylesheets open themselves.** Every local `<link rel="stylesheet">` (and `@import`) in the file's folder gets a tab and is loaded as a buffer in Neovim (listed, not shown in a window), so edits from the page, from Neovim, or from another tool all restyle the preview live, including unsaved ones. Save writes the HTML and the stylesheets you changed. CSS is plain text: no reformatting.
 - **Remote stylesheets** (`https://…`) get a locked, read-only tab with a warning. Your browser loads them for the preview; click *Load a read-only copy* and Neovim fetches it with `curl` (only a URL that is in your file). With the default `remote_css = 'ask'` nothing is fetched until you click; `'auto'` loads them as soon as the page does, `'never'` turns it off.
-- The preview runs in a sandbox with scripts disabled, so `<script>` and inline handlers do nothing, and links don't navigate it away.
+- The preview runs in a sandbox with scripts disabled, so `<script>` and inline handlers do nothing, and links don't navigate it away (see [Links](#links)).
 
 **Panes**
 
@@ -221,6 +221,20 @@ The raw markdown of your buffer, next to the rendered page. It is hidden until y
   </picture>
 </p>
 
+<a id="links"></a>
+
+**Links**
+
+A plain click edits. **Cmd+click** (macOS) or **Ctrl+click** follows a link, in rendered markdown, in raw HTML blocks and in the HTML file preview. Shift, Alt and middle click and Enter on a focused link count too. A dialog first shows where it leads (the full URL, or the resolved file path), and nothing opens if you cancel.
+
+- `http`, `https` and `mailto` links open in a new tab, with `noopener` and `noreferrer`. Other schemes (`javascript:`, `data:`, `file:` and so on) are refused.
+- Local links open any file on your machine, inside or outside the repository, and only in Neovim (never in the OS). A leading `/` that names nothing on disk means the top of the git repository. With `follow` on, a markdown or HTML target becomes the previewed file, and its folder is then the one images and stylesheets are served from. A buffer with unsaved changes is never replaced: the file opens in a split. A `#fragment` on a local link is ignored.
+- The dialog can stop asking: for this URL or file; for every link to a web site (same scheme, host and port), or every file in and below a folder (of the path Neovim resolved, so a symlink or `../` out of the folder still asks); or for all links and files, which lets any document you preview open anything on a Cmd/Ctrl+click, at your own risk. The default is to keep asking. The choice is kept in the browser for the page's address (a different port starts over); reset it with *Ask again for every link* in the help panel (Cmd or Ctrl+/).
+- `#anchor` links scroll without asking, to an element with that id or name, or to the heading with that GitHub-style slug.
+- Your browser's own actions on a link, such as *Open link in new tab* in the context menu or dragging it to the tab bar, do not ask. A `<meta http-equiv>` in a markdown file is ignored, as is a `zoom` it sets on `<html>`.
+- In Safari, links in raw HTML blocks can't be followed, and links in an HTML file only when editing the rendered page is allowed (see [Safari](#safari)).
+- A frame inside a document can't open windows, submit forms or move the page. A framed SVG file, or a frame inside another frame's shadow root, ignores clicks and keys, as does every such frame in Safari. Declarative shadow roots in an HTML file are not shown.
+
 <a id="safari"></a>
 
 **Safari**
@@ -228,6 +242,8 @@ The raw markdown of your buffer, next to the rendered page. It is hidden until y
 Safari delivers no events to a frame that has scripts turned off, which is how every rendered HTML page is isolated. So in Safari the rendered HTML page is read-only by default, with a note that says so, and you edit the source tab instead. Markdown is not affected.
 
 To edit the rendered page in Safari, turn on the pencil button in the top bar (it only appears in Safari, and the choice is remembered), or set `safari_edit = true` for everyone. Safari then gives the frame `allow-scripts` and `allow-same-origin`, and the page puts a Content-Security-Policy that blocks every script, inline handler and `eval` at the very top of the document. Scripts in your HTML still cannot run. The end-to-end suite checks both states. If you open untrusted HTML files in Safari, keep the default.
+
+The link confirmation on the rendered HTML page needs the pencil button (`safari_edit`) too. With it off, a Cmd+click on a link there may open it without asking (not verified in Safari). Raw HTML blocks in markdown are not affected by the button: their links can't be followed in Safari either way.
 
 **Markdown that is read-only in the page**
 
@@ -294,8 +310,9 @@ Auto follows the OS and switches with it; light and dark force a theme. `theme` 
 
 - The server listens on `127.0.0.1` only, on port 6274 (or a free port when that is busy). The page opens at `markbridge.localhost`, which browsers resolve to your own machine; `friendly_url = false` uses the bare IP.
 - Every request that reads or writes the buffer needs a random per-session token in an `X-Token` header (a custom header, so another website can't send it cross-origin). Requests must also carry our own `Host` (`<label>.localhost`, `localhost` or `127.0.0.1` on our port), which defends against DNS rebinding.
-- Images, stylesheets and fonts are served only from the previewed file's folder, with a same-origin resource policy. The preview frame fetches them itself and can't send a header, so they need a cookie (`HttpOnly`, `SameSite=Strict`, named for the port) that the page sets when it loads with the token. Another website or another local user does not have it. Source files are never served. Request bodies over 25 MB are refused, and a request that never finishes its header is cut off at 64 KB.
-- The page is served with a Content-Security-Policy that only allows its own scripts, so raw HTML in a document (`<img onerror=…>`, `javascript:` links, `<script>`) cannot run in it or reach the token; HTML blocks and HTML files render in a script-less sandboxed iframe. Responses carry `nosniff` and `Referrer-Policy: no-referrer`, and the page refuses to be framed.
+- Images, stylesheets and fonts are served only from the previewed file's folder, with a same-origin resource policy. The preview frame fetches them itself and can't send a header, so they need a cookie (`HttpOnly`, `SameSite=Strict`, named for the port) that the page sets when it loads with the token. Another website does not get it. Browsers send a cookie to every port of a host, though, so a document can make your browser send it to another program listening on this machine. The page then takes the token out of its address, so no `Referer` header can carry it to another site; a reload is let in by the same cookie. Source files are never served. Request bodies over 25 MB are refused, and a request that never finishes its header is cut off at 64 KB.
+- The page is served with a Content-Security-Policy that only allows its own scripts, so raw HTML in a document (`<img onerror=…>`, `javascript:` links, `<script>`) cannot run in it or reach the token; HTML blocks and HTML files render in a script-less sandboxed iframe. SVG files are served sandboxed, so their scripts never run. A `<style>` in a markdown paragraph, or CSS from a Mermaid diagram, can restyle the preview page itself, including its conflict and Resolve dialogs. The link question is out of its reach (a modal dialog in a closed shadow root). Responses carry `nosniff` and `Referrer-Policy: no-referrer`, and the page refuses to be framed.
+- Following a local link needs the token. Neovim resolves the target and opens only regular files. A link may name any file you can read, so read the path in the dialog; where you turned the question off you will not see it (see [Links](#links)).
 - No telemetry. The only network access is a read-only copy of a remote stylesheet (on click by default, see `remote_css`), fetched by Neovim with `curl` for a URL that appears in your file. With `remote_css = 'auto'` redirects are not followed, so a document cannot send Neovim to an address it did not name. The browser libraries are vendored in the repository.
 
 Report a vulnerability as described in [SECURITY.md](SECURITY.md).
