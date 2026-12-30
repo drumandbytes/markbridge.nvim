@@ -169,6 +169,8 @@ local out2 = raw({ 'curl', '-s', '-X', 'POST', '-H', 'X-Token: ' .. token, '-H',
 mb.config.images_dir = 'assets'
 check('images_dir chooses the folder', (vim.json.decode(out2).path or ''):match '^pics/pasted%-')
 check('saved image is served', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-H', cookie(), 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '200')
+vim.fn.writefile({ '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>' }, dir2 .. '/assets/s.svg')
+check('a served SVG is sandboxed, so it runs no script when framed', raw({ 'curl', '-s', '-i', '-H', cookie(), 'http://127.0.0.1:' .. port .. '/assets/s.svg' }):find("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox", 1, true))
 check('saved image needs the cookie', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '403')
 check('a wrong cookie is refused', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-H', 'Cookie: mb' .. port .. '=deadbeef', 'http://127.0.0.1:' .. port .. '/' .. saved.path }) == '403')
 check('non-image type refused', raw({ 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'X-Token: ' .. token, '-H', 'Content-Type: text/html', '-d', 'x', 'http://127.0.0.1:' .. port .. '/image' }) == '400')

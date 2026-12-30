@@ -133,7 +133,10 @@ function M.image(client, dir, path, data)
     return true
   end
   data = data or read(abs)
-  if data then respond(client, '200 OK', ctype, data, 'Cross-Origin-Resource-Policy: same-origin\r\n') else respond(client, '404 Not Found', 'text/plain', 'not found') end
+  -- An SVG opened in a frame must not run script on our origin, or hold frames:
+  -- a <foreignObject><iframe> would get past the page's frame-src.
+  local sandbox = ctype == 'image/svg+xml' and "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox\r\n" or ''
+  if data then respond(client, '200 OK', ctype, data, 'Cross-Origin-Resource-Policy: same-origin\r\n' .. sandbox) else respond(client, '404 Not Found', 'text/plain', 'not found') end
   return true
 end
 
