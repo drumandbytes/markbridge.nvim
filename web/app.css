@@ -35,6 +35,7 @@
   }
 
   html, body { overflow-x: clip; }
+  html { scroll-padding-top: 56px; } /* anchors land below the top bar */
   body { margin: 0; padding-top: 44px; background: var(--paper); color: var(--ink); font-family: var(--font-ui); }
   .markdown-body { box-sizing: border-box; max-width: 860px; min-width: 0; margin: 0 auto; padding: 32px 24px 120px; background: transparent; }
   .markdown-body img { max-width: 100%; }
@@ -147,6 +148,7 @@
   .modal .diff .del { color: var(--warn); }
   .modal .conf { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--rule); }
   .modal .conf label { margin-right: 12px; cursor: pointer; }
+  .modal .target { overflow-wrap: anywhere; }
   .modal .conf pre { max-height: 20vh; }
   .modal .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .modal .row button { padding: 8px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); cursor: pointer; }

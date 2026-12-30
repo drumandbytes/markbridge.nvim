@@ -161,6 +161,25 @@ local function retarget(buf)
   arm_watcher()
 end
 
+-- Show a followed file. Split instead of replacing unsaved edits, a terminal, a float,
+-- a winfixbuf window, or the previewed buffer under 'nohidden'.
+local function show(abs, from)
+  local b = buffer_for(abs)
+  if not b then
+    b = vim.fn.bufadd(abs)
+    vim.bo[b].buflisted = true
+  end
+  local win = vim.fn.bufwinid(b)
+  if win > 0 then return vim.api.nvim_set_current_win(win) end
+  win = vim.fn.bufwinid(from)
+  if win > 0 then vim.api.nvim_set_current_win(win) end
+  local cur = vim.api.nvim_get_current_buf()
+  if vim.bo[cur].modified or (cur == from and not vim.o.hidden) or vim.bo[cur].buftype ~= '' or vim.wo.winfixbuf or vim.api.nvim_win_get_config(0).relative ~= '' then
+    vim.cmd 'botright split'
+  end
+  vim.api.nvim_set_current_buf(b)
+end
+
 local EXT = { ['image/png'] = 'png', ['image/jpeg'] = 'jpg', ['image/gif'] = 'gif', ['image/webp'] = 'webp' }
 local MAX_IMAGE = 20 * 1024 * 1024
 
@@ -173,15 +192,17 @@ local function handle(client, req)
   if not ok_host then
     return server.respond(client, '403 Forbidden', 'text/plain', 'forbidden')
   end
+  -- set with the page; another local user, or another website, doesn't have it
+  local has_cookie = (req.cookie or ''):find(('mb%d=%s'):format(S.port, S.token), 1, true)
   if req.method == 'GET' and req.path == '/' then
-    if req.query:match 't=(%x+)' ~= S.token then return server.respond(client, '403 Forbidden', 'text/plain', 'forbidden') end
-    return server.page(client, S.name, ('mb%d=%s'):format(S.port, S.token))
+    -- the page drops ?t= from its address, so a reload comes with the cookie only
+    if req.query:match 't=(%x+)' ~= S.token and not has_cookie then return server.respond(client, '403 Forbidden', 'text/plain', 'forbidden') end
+    return server.page(client, S.name, ('mb%d=%s'):format(S.port, S.token), S.token)
   end
   if req.method == 'GET' and server.static(client, req.path) then return end
   if req.method == 'GET' and S.dir then
     -- The preview frame fetches the file's images, stylesheets and fonts itself and can't send a header, so they
-    -- ride on a cookie set with the page. Another local user, or another website, doesn't have it.
-    local has_cookie = (req.cookie or ''):find(('mb%d=%s'):format(S.port, S.token), 1, true)
+    -- ride on the cookie.
     local abs, ctype = server.resolve(S.dir, req.path)
     if abs ~= nil and not has_cookie then return server.respond(client, '403 Forbidden', 'text/plain', 'forbidden') end
     if abs and ctype == 'text/css' then -- an open buffer wins over the file: stylesheets update as you type
@@ -295,6 +316,20 @@ local function handle(client, req)
         server.json(client, '200 OK', { text = o.stdout })
       end))
       return
+    end
+    -- A link followed in the page. Without `path` it only answers where the link leads, for the page to confirm;
+    -- with it, the file opens if the link still leads there.
+    if req.method == 'POST' and req.path == '/follow' then
+      local ok, r = pcall(vim.json.decode, req.body)
+      r = ok and type(r) == 'table' and r or {}
+      if r.id ~= main or type(r.href) ~= 'string' then return server.json(client, '400 Bad Request', { error = 'the preview changed, try the link again' }) end
+      local abs, why = server.link(S.dir, r.href)
+      if not abs then return server.json(client, '403 Forbidden', { error = why }) end
+      if r.path == nil then return server.json(client, '200 OK', { path = abs }) end
+      if r.path ~= abs then return server.json(client, '409 Conflict', { error = 'the link leads somewhere else now, try it again' }) end
+      local done, err = pcall(show, abs, main)
+      if not done then return server.json(client, '500 Internal Server Error', { error = tostring(err) }) end
+      return server.json(client, '200 OK', { ok = true })
     end
     if req.method == 'POST' and req.path == '/cursor' then
       local ok, r = pcall(vim.json.decode, req.body)

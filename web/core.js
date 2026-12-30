@@ -250,6 +250,80 @@
     return o;
   };
 
+  // "Do not ask again" entries: 'web:<url>', 'local:<path>', 'site:<origin>', 'dir:<folder/>' and 'all'. `target`
+  // is the parsed URL or the path Neovim resolved, so hosts and folders are compared as they really are.
+  function trustScope(kind, target) {
+    if (kind === 'local') {
+      const of = target.slice(0, Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\')) + 1); // keeps the separator: /a/b/ is not /a/bc
+      return of ? { entry: 'dir:' + of, of, label: 'for every file in and below' } : null;
+    }
+    const of = new URL(target).origin;
+    return of === 'null' ? null : { entry: 'site:' + of, of, label: 'for every link to' }; // mailto: has no site
+  }
+  function trusted(list, kind, target) {
+    if (list.includes('all') || list.includes(`${kind}:${target}`)) return true;
+    if (kind === 'local') return list.some(e => typeof e === 'string' && /^dir:.*[/\\]$/.test(e) && target.startsWith(e.slice(4)));
+    const scope = trustScope(kind, target);
+    return !!scope && list.includes(scope.entry);
+  }
+
+  // A <meta http-equiv> can leave the page as soon as it is inserted, with no gesture. Call on parsed markdown
+  // before it is shown: the name is set aside, in place, until markup() writes it back.
+  function defuse(root) {
+    for (const m of root.querySelectorAll('meta[http-equiv]')) {
+      for (const a of [...m.attributes]) {
+        m.removeAttributeNode(a);
+        m.setAttribute(a.name === 'http-equiv' ? 'data-mb-off-http-equiv' : a.name, a.value);
+      }
+    }
+  }
+  // The guard can't see into every frame in a document, so each starts inert and is sandboxed without scripts,
+  // popups, forms or top navigation; app.js lifts `inert` once it guards the frame. Closed shadow roots in a
+  // srcdoc are opened. Call on parsed content before it is inserted. markup() undoes all of it.
+  function box(root, parser = new DOMParser(), framed = false) {
+    for (const t of root.querySelectorAll('template')) {
+      if (framed && t.hasAttribute('shadowrootmode')) t.setAttribute('shadowrootmode', 'open');
+      if (t.content) box(t.content, parser, framed); // an SVG <template> has none
+    }
+    for (const f of root.querySelectorAll('iframe, frame')) {
+      const ours = { sandbox: 'allow-same-origin', inert: '' };
+      let srcdoc = f.getAttribute('srcdoc');
+      if (/<(i?frame|template)/i.test(srcdoc || '')) {
+        // the browser parses this again, in standards mode: box only markup that reads the same twice, else show nothing
+        const parse = h => parser.parseFromString('<!DOCTYPE html>' + h, 'text/html');
+        let html = srcdoc, d = parse(html), n = 0;
+        while (d.documentElement.outerHTML !== html && n++ < 50) d = parse(html = d.documentElement.outerHTML);
+        if (n > 50) d = parse('');
+        box(d, parser, true);
+        ours.srcdoc = d.documentElement.outerHTML; // a srcdoc is never in quirks mode: no doctype needed
+      }
+      // renamed in place, so markup() writes them back in the order they had
+      for (const a of [...f.attributes]) {
+        f.removeAttributeNode(a);
+        f.setAttribute(a.name in ours ? 'data-mb-off-' + a.name : a.name, a.value);
+      }
+      for (const [k, v] of Object.entries(ours)) f.setAttribute(k, v);
+      f.setAttribute('data-mb-box', Object.keys(ours).join(' '));
+    }
+  }
+  function unbox(root) {
+    for (const t of root.querySelectorAll('template')) if (t.content) unbox(t.content);
+    for (const f of root.querySelectorAll('[data-mb-box]')) {
+      for (const name of f.getAttribute('data-mb-box').split(' ')) f.removeAttribute(name); // ours, before theirs return
+      f.removeAttribute('data-mb-box');
+      for (const a of [...f.attributes]) {
+        f.removeAttributeNode(a);
+        f.setAttribute(a.name.replace(/^data-mb-off-(?=sandbox$|inert$|srcdoc$)/, ''), a.value);
+      }
+    }
+  }
+  const markup = el => {
+    const t = el.ownerDocument.createElement('template'); // its content is inert: a copied frame loads nothing
+    t.content.append(t.content.ownerDocument.importNode(el, true));
+    unbox(t.content);
+    return t.innerHTML.replace(/ data-mb-off-http-equiv=/g, ' http-equiv=');
+  };
+
   // DOM -> inline markdown.
   function inl(node, inTable) {
     let o = '';
@@ -290,7 +364,7 @@
           if (n.dataset && (n.dataset.e || n.dataset.m)) { o += n.dataset.e || n.dataset.m; break; }
           o += c(); break;
         case 'FONT': case 'DIV': o += c(); break; // browser-inserted wrappers
-        default: o += n.outerHTML;
+        default: o += markup(n);
       }
     }
     return o;
@@ -752,5 +826,5 @@
   const lineOf = (src, off) => { let n = 0; for (let i = src.indexOf('\n'); i >= 0 && i < off; i = src.indexOf('\n', i + 1)) n++; return n; };
 
 
-  return { attrSpans, setAttr, lineIndent, removeRange, insertAfter, swapRanges, blankRow, tableColumn, indentBase, scanHtml, htmlEditable, htmlInner, spliceInner, diffLines, lineOf, looseItem, indentItem, shiftPrefix, findBlock, rawParts, rawBody, buildRaw, convertBlock, swapBlocks, deleteBlock, TEMPLATES, frontmatterFields, tableAlign, tableOps, PREFIX, ITEM, HEAD, contPrefix, frontmatterEnd, install, span, kind, ownSpan, build, inl, taskify, fragmentToMd, clean };
+  return { attrSpans, setAttr, lineIndent, removeRange, insertAfter, swapRanges, blankRow, tableColumn, indentBase, scanHtml, htmlEditable, htmlInner, spliceInner, diffLines, lineOf, looseItem, indentItem, shiftPrefix, findBlock, rawParts, rawBody, buildRaw, convertBlock, swapBlocks, deleteBlock, TEMPLATES, frontmatterFields, tableAlign, tableOps, PREFIX, ITEM, HEAD, contPrefix, frontmatterEnd, install, span, kind, ownSpan, build, inl, taskify, defuse, box, trusted, trustScope, fragmentToMd, clean };
 });
