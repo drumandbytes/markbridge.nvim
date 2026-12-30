@@ -616,6 +616,17 @@
     return out;
   }
 
+  // What to write after `key: ` for a field typed as `v`: quoted when YAML would read it as something else.
+  // A comment the line already had (`old` is its current value) stays outside the quotes.
+  function yamlScalar(v, old = '') {
+    const quoted = /^("(\\.|[^"\\])*"|'(''|[^'])*')$/;
+    const comment = /^["']/.test(old) ? (old.match(/["'](\s+#.*)$/) || [])[1] : (old.match(/\s+#.*$/) || [])[0];
+    const tail = comment && v.endsWith(comment) ? comment : '';
+    const s = v.slice(0, v.length - tail.length);
+    const misread = /: |:$| #|^[#,\]}&*!|>'"%@`]|^[-?:]( |$)|^[\[{](?!.*[\]}]$)/.test(s);
+    return (misread && !quoted.test(s) ? JSON.stringify(s) : s) + tail;
+  }
+
   // Where `old` sits in `ls` now (nearest to `near` when it appears more than once), or -1.
   function findBlock(ls, old, near) {
     let best = -1;
@@ -826,5 +837,5 @@
   const lineOf = (src, off) => { let n = 0; for (let i = src.indexOf('\n'); i >= 0 && i < off; i = src.indexOf('\n', i + 1)) n++; return n; };
 
 
-  return { attrSpans, setAttr, lineIndent, removeRange, insertAfter, swapRanges, blankRow, tableColumn, indentBase, scanHtml, htmlEditable, htmlInner, spliceInner, diffLines, lineOf, looseItem, indentItem, shiftPrefix, findBlock, rawParts, rawBody, buildRaw, convertBlock, swapBlocks, deleteBlock, TEMPLATES, frontmatterFields, tableAlign, tableOps, PREFIX, ITEM, HEAD, contPrefix, frontmatterEnd, install, span, kind, ownSpan, build, inl, taskify, defuse, box, trusted, trustScope, fragmentToMd, clean };
+  return { attrSpans, setAttr, lineIndent, removeRange, insertAfter, swapRanges, blankRow, tableColumn, indentBase, scanHtml, htmlEditable, htmlInner, spliceInner, diffLines, lineOf, looseItem, indentItem, shiftPrefix, findBlock, rawParts, rawBody, buildRaw, convertBlock, swapBlocks, deleteBlock, TEMPLATES, frontmatterFields, tableAlign, tableOps, PREFIX, ITEM, HEAD, contPrefix, frontmatterEnd, install, span, kind, ownSpan, build, inl, taskify, defuse, box, trusted, trustScope, fragmentToMd, clean, yamlScalar };
 });
