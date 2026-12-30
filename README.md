@@ -159,7 +159,7 @@ require('markbridge').setup {
 | --- | --- |
 | Paragraphs, headings (`#`), list items, task items, table cells, also inside quotes and lists | Type, use the formatting bar or shortcuts, paste (as plain text), click a task checkbox |
 | Fenced code, mermaid, `$$` math, top-level HTML blocks | Click to open the source in a text box; the page re-renders when you leave it (Esc). HTML blocks update live while you type |
-| Frontmatter | Flat `key: value` lines are fields at the top of the page; lists and block values stay read-only |
+| Frontmatter | Flat `key: value` lines are fields at the top of the page; lists and block values stay read-only; values YAML would misread are written in quotes |
 | Enter | Splits the block at the caret; at the end it opens an empty block below |
 | Shift+Enter | A hard line break |
 | Tables | Tab and Enter move between cells, and Tab in the last cell adds a row. Buttons above the focused table add or remove rows and columns after the current cell; column alignment (`:--`, `:-:`, `--:`) stays with its column |

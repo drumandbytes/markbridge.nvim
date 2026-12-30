@@ -65,7 +65,8 @@ checkbox toggles it.
 
 Code, mermaid and `$$` math blocks open their source in a text box on click.
 Mermaid diagrams support $$ math in labels, look: handDrawn, layout: elk and
-Font Awesome Free icons (fa:fa-car). Frontmatter `key: value` lines are fields. A pasted or dropped image is saved to
+Font Awesome Free icons (fa:fa-car). Frontmatter `key: value` lines are fields; values YAML would misread are written
+in quotes. A pasted or dropped image is saved to
 `images_dir` and linked. Shortcuts (Cmd or Ctrl): Alt+0..6 paragraph/heading,
 Shift+7/8/9 numbered/bullet/task list, E inline code, K link, Shift+X strike. The
 handle left of a top-level block moves, deletes, converts it, or inserts a block
