@@ -59,7 +59,7 @@ async function puppeteerDriver(name) {
     eval: (fn, ...a) => page.evaluate(fn, ...a),
     move: (x, y) => page.mouse.move(x, y),
     drag: async (x1, y1, x2, y2) => { await page.mouse.move(x1, y1); await page.mouse.down(); for (let i = 1; i <= 8; i++) { await page.mouse.move(x1 + (x2 - x1) * i / 8, y1 + (y2 - y1) * i / 8); await sleep(15); } await page.mouse.up(); },
-    click: async (x, y, n = 1) => { for (let i = 1; i <= n; i++) { await page.mouse.click(x, y, { clickCount: i }); if (i < n) await sleep(30); } }, // one press per click: Blink counts double clicks itself on Linux
+    click: (x, y, n = 1) => page.mouse.click(x, y, { count: n }),
     type: t => page.keyboard.type(t),
     press: c => keys(c, k => page.keyboard.press(k)),
     shot: path => page.screenshot({ path }),
