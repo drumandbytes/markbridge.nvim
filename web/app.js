@@ -30,13 +30,14 @@
   // Mermaid's own dark theme paints dark nodes on a dark page. Use its neutral base theme with the page's tokens,
   // so nodes get a distinct fill and border and text and lines keep their contrast in both themes.
   const mermaidInit = () => {
+    if (!window.mermaid) return; // module did not load (old browser, missing file): everything else still works
     const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
     mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict', theme: 'base',
       themeVariables: {
         darkMode: resolved() === 'dark', background: v('--paper'), fontFamily: v('--font-ui'),
         primaryColor: v('--on'), primaryTextColor: v('--ink'), primaryBorderColor: v('--ring'),
-        secondaryColor: v('--paper-2'), tertiaryColor: v('--paper-2'), lineColor: v('--muted'), textColor: v('--ink'), edgeLabelBackground: v('--paper'),
+        secondaryColor: v('--paper-2'), tertiaryColor: v('--paper-2'), lineColor: v('--muted'), textColor: v('--ink'), nodeTextColor: v('--ink'), edgeLabelBackground: v('--paper'),
       },
     });
   };
@@ -674,7 +675,7 @@
         for (const n of el.children) if (/^[UO]L$/.test(n.tagName)) n.contentEditable = 'false';
       }
     }
-    mermaid.run({ querySelector: '.language-mermaid' }).catch(() => {});
+    window.mermaid?.run({ querySelector: '.language-mermaid' }).catch(() => {});
     ghost = null;
     rawEdit = null;
   }
