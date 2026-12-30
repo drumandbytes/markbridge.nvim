@@ -38,13 +38,18 @@ async function puppeteerDriver(name) {
   const puppeteer = (await import('puppeteer-core')).default;
   const exe = available[name]();
   const browser = await puppeteer.launch(name === 'firefox'
-    ? { browser: 'firefox', executablePath: exe, headless: true }
-    : { executablePath: exe, headless: true, args: ['--no-sandbox'] });
+    ? { browser: 'firefox', executablePath: exe, headless: true, extraPrefsFirefox: { 'dom.disable_open_during_load': true } }
+    : { executablePath: exe, headless: true, args: ['--no-sandbox'], ignoreDefaultArgs: ['--disable-popup-blocking'] });
   const page = await browser.newPage();
   await page.setViewport({ width: 1300, height: 800 });
   const logs = [];
   page.on('console', m => logs.push(m.text()));
   page.on('pageerror', e => logs.push('PAGEERROR ' + e.message));
+  // the link question lives in a closed shadow root: keep a handle on it for the tests
+  await page.evaluateOnNewDocument(() => {
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (o) { const r = attach.call(this, o); if (o.mode === 'closed') window.mbShade = r; return r; };
+  });
   const keys = async (combo, fn) => { // 'Control+End' -> hold the modifiers, press the last key
     const parts = combo.split('+'), last = parts.pop();
     for (const k of parts) await page.keyboard.down(k);
@@ -61,7 +66,12 @@ async function puppeteerDriver(name) {
     drag: async (x1, y1, x2, y2) => { await page.mouse.move(x1, y1); await page.mouse.down(); for (let i = 1; i <= 8; i++) { await page.mouse.move(x1 + (x2 - x1) * i / 8, y1 + (y2 - y1) * i / 8); await sleep(15); } await page.mouse.up(); },
     click: (x, y, n = 1) => page.mouse.click(x, y, { count: n }),
     type: t => page.keyboard.type(t),
+    modClick: async (x, y, key = MOD) => { await page.keyboard.down(key); await page.mouse.click(x, y); await page.keyboard.up(key); },
     press: c => keys(c, k => page.keyboard.press(k)),
+    midClick: (x, y) => page.mouse.click(x, y, { button: 'middle' }),
+    wheel: async (x, y, deltaY) => { await page.mouse.move(x, y); await page.mouse.wheel({ deltaY }); },
+    front: () => page.bringToFront(), // a followed link opened a tab over this one
+    tabs: async () => (await browser.pages()).length,
     shot: path => page.screenshot({ path }),
     close: () => browser.close(),
   };
@@ -122,6 +132,13 @@ async function safariDriver() {
     drag: (x1, y1, x2, y2) => actions('m', 'pointer', [{ type: 'pointerMove', x: Math.round(x1), y: Math.round(y1), origin: 'viewport', duration: 0 }, { type: 'pointerDown', button: 0 }, ...Array.from({ length: 8 }, (_, i) => ({ type: 'pointerMove', x: Math.round(x1 + (x2 - x1) * (i + 1) / 8), y: Math.round(y1 + (y2 - y1) * (i + 1) / 8), origin: 'viewport', duration: 20 })), { type: 'pointerUp', button: 0 }]),
     click: (x, y, n = 1) => actions('m', 'pointer', [{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 }, ...Array.from({ length: n }, () => [{ type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]).flat()]),
     type, press,
+    midClick: (x, y) => actions('m', 'pointer', [{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 }, { type: 'pointerDown', button: 1 }, { type: 'pointerUp', button: 1 }]),
+    modClick: async (x, y, mod = MOD) => {
+      const key = type => actions('kb', 'key', [{ type, value: k(mod) }]);
+      await key('keyDown');
+      await actions('m', 'pointer', [{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]);
+      await key('keyUp');
+    },
     shot: async path => writeFileSync(path, Buffer.from(await s('GET', '/screenshot'), 'base64')),
     close: async () => { try { await s('DELETE', ''); } catch {} drv.kill(); },
   };

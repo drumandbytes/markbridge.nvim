@@ -46,12 +46,15 @@ end
 -- auth
 check('page needs token', http('GET', '/', nil, false) == 403)
 check('page with token', (http('GET', '/?t=' .. token, nil, false)) == 200)
+local c, page = http('GET', '/', nil, false, true)
+check('a reload needs only the cookie, and the page carries the token', c == 200 and page:find('<meta name="mb-token" content="' .. token .. '">', 1, true), c)
 check('state needs token', http('GET', '/state', nil, false) == 403)
 check('state wrong token', http('GET', '/state', nil, 'deadbeef') == 403)
 check('static ok', http('GET', '/vendor/markdown-it.min.js', nil, false) == 200)
 check('static module ok', http('GET', '/vendor/mermaid/chunks/chunk-IXRDDNN5.mjs', nil, false) == 200)
 check('static json ok', http('GET', '/vendor/icons/fa6-brands.json', nil, false) == 200)
 check('static traversal blocked', http('GET', '/vendor/../lua/markbridge/init.lua', nil, false) ~= 200)
+check('the page is not served as a static file, without its CSP', http('GET', '/web/index.html', nil, false) ~= 200)
 check('static unknown dir', http('GET', '/lua/markbridge/init.lua', nil, false) ~= 200)
 
 -- state
@@ -327,6 +330,78 @@ vim.fn.writefile({ 'i { top: 0 }' }, dir .. '/b.css')
 code, st = http('GET', '/imp.css', nil, false, true)
 check('local @imports are versioned, remote ones left alone', code == 200 and select(2, st:gsub('b%.css%?v=%d', '')) == 2 and st:find('"https://x.test/y.css"', 1, true), st)
 check('the css on disk is not rewritten', vim.fn.readfile(dir .. '/imp.css')[2] == '@import "b.css";')
+
+-- following links: Lua resolves the target; only real files, any folder
+local server = require 'markbridge.server'
+local repo = vim.uv.fs_realpath(dir) .. '/repo'
+vim.fn.mkdir(repo .. '/docs', 'p')
+vim.fn.mkdir(repo .. '/.git', 'p')
+vim.fn.writefile({ '# readme' }, repo .. '/README.md')
+vim.fn.writefile({ 'spaced' }, repo .. '/docs/a b.md')
+vim.fn.writefile({ 'x' }, repo .. '/docs/page.md')
+vim.uv.fs_symlink(dir .. '/p.html', repo .. '/docs/out.md')
+local docs = repo .. '/docs'
+check('link: up to the repo root, fragment and query dropped', server.link(docs, '../README.md?x=1#top') == repo .. '/README.md')
+check('link: percent-encoded name', server.link(docs, 'a%20b.md') == repo .. '/docs/a b.md')
+local outside = vim.uv.fs_realpath(dir) .. '/p.html'
+check('link: outside the repo', server.link(docs, '../../p.html') == outside and server.link(docs, '%2e%2e/%2e%2e/p.html') == outside)
+check('link: a symlink resolves to its target', server.link(docs, 'out.md') == outside)
+check('link: an absolute path', server.link(docs, outside) == outside and server.link(nil, outside) == outside)
+check('link: a leading slash that names nothing is the repo root', server.link(docs, '/README.md') == repo .. '/README.md')
+for _, bad in ipairs { '..', 'gone.md', '', '#x', '%00', 'file:///etc/hosts', 'javascript:alert(1)', '//host/x' } do
+  local abs, why = server.link(docs, bad)
+  check('link refused: ' .. bad, abs == nil and type(why) == 'string', abs)
+end
+check('link: a relative link needs a file to start from', server.link(nil, 'a.css') == nil)
+vim.cmd.edit(docs .. '/page.md')
+vim.bo.filetype = 'markdown'
+mb.start()
+port, token = mb.url():match ':(%d+)/%?t=(%x+)'
+local id = vim.api.nvim_get_current_buf()
+check('follow needs the token', http('POST', '/follow', { id = id, href = 'a%20b.md' }, false) == 403)
+code, st = http('POST', '/follow', { id = id, href = 'a%20b.md' })
+check('follow answers where the link leads and opens nothing', code == 200 and st.path == docs .. '/a b.md' and vim.api.nvim_get_current_buf() == id, st)
+check('follow refuses another scheme', http('POST', '/follow', { id = id, href = 'file:///etc/hosts', path = '/etc/hosts' }) == 403)
+check('follow refuses a path other than the confirmed one', http('POST', '/follow', { id = id, href = 'a%20b.md', path = repo .. '/README.md' }) == 409)
+check('follow refuses a stale page', http('POST', '/follow', { id = id + 99, href = 'a%20b.md' }) == 400)
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'unsaved' })
+vim.o.hidden = false
+code, st = http('POST', '/follow', { id = id, href = 'a%20b.md', path = docs .. '/a b.md' })
+check('follow opens the file', code == 200 and vim.api.nvim_buf_get_name(0) == docs .. '/a b.md', st)
+check('and keeps the unsaved buffer in its window', #vim.api.nvim_list_wins() == 2 and vim.bo[id].modified and vim.fn.bufwinid(id) > 0)
+vim.cmd 'only!'
+vim.bo[id].modified = false
+vim.cmd.buffer(id)
+vim.fn.writefile({ 'n' }, docs .. '/notes.txt')
+code, st = http('POST', '/follow', { id = id, href = 'notes.txt', path = docs .. '/notes.txt' })
+check("under nohidden the previewed buffer stays loaded", code == 200 and #vim.api.nvim_list_wins() == 2 and vim.api.nvim_buf_is_loaded(id), st)
+vim.cmd 'only!'
+vim.o.hidden = true
+
+local notes = vim.fn.bufnr(docs .. '/notes.txt')
+vim.bo[notes].buflisted = false
+vim.cmd.buffer(id)
+code, st = http('POST', '/follow', { id = id, href = 'notes.txt', path = docs .. '/notes.txt' })
+check('following to an unlisted buffer keeps it unlisted', code == 200 and vim.api.nvim_get_current_buf() == notes and not vim.bo[notes].buflisted, st)
+vim.cmd.buffer(id)
+
+-- a leftover swap file of a crashed nvim
+local swapped = docs .. '/swapped.md'
+vim.fn.writefile({ 'swapped' }, swapped)
+local swapdir = vim.fn.tempname()
+vim.fn.mkdir(swapdir, 'p')
+vim.o.directory = swapdir .. '//'
+vim.o.swapfile = true
+local other = vim.system { 'nvim', '--headless', '-u', 'NONE', '--cmd', 'set directory=' .. swapdir .. '//', '-c', 'preserve', swapped }
+check('the other nvim left a swap file', wait(function() return #vim.fn.glob(swapdir .. '/*swapped*', true, true) > 0 end, 8000))
+other:kill(9)
+other:wait()
+vim.cmd.buffer(id)
+code, st = http('POST', '/follow', { id = id, href = 'swapped.md', path = swapped })
+check('a swap file gives a split or an error, not a hang', (code == 200 and vim.api.nvim_buf_get_name(0) == swapped) or (code == 500 and st.error:find 'E325'), { code, st })
+vim.o.swapfile = false
+vim.cmd 'only!'
+vim.cmd.buffer(id)
 
 -- stop
 vim.cmd 'bwipeout!'
