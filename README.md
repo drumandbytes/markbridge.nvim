@@ -35,6 +35,7 @@ Browser previewers for Neovim are one-way: you read the rendering and go back to
 - Frontmatter fields (`key: value`) become inputs; table rows and columns can be added and removed.
 - Block menu: move, delete, convert or insert blocks. Paste or drop an image and it is saved next to the file.
 - Mermaid, KaTeX math, emoji, syntax highlighting, task lists and GitHub-flavoured tables render out of the box.
+- Inside Mermaid diagrams: `$$…$$` math in labels, `look: handDrawn`, `layout: elk`, and Font Awesome Free icons (`fa:fa-car`, `far:fa-user`, `fab:fa-github`), all served by the plugin. Older icon names such as `fa-refresh` work too; an unknown name draws a question mark.
 - Light, dark or auto theme, configurable.
 - Save from the page, undo and redo through Neovim's own undo.
 - Changes made to the file by other tools are picked up, and a three-way merge settles real conflicts.
@@ -56,6 +57,7 @@ Browser previewers for Neovim are one-way: you read the rendering and go back to
 
 - Neovim 0.10 or newer. It is developed on 0.12; CI runs the current stable release.
 - A browser. The end-to-end suite runs against Chromium (Brave or Chrome), Firefox and Safari on macOS, and Chromium and Firefox on Linux. Safari cannot edit the rendered HTML page unless you allow it (see [Safari](#safari)).
+- Mermaid diagrams need a recent browser; in older ones the rest of the page still works.
 - macOS and Linux are used day to day. Windows is untested.
 
 ## Install

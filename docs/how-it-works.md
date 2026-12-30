@@ -29,6 +29,7 @@ sequenceDiagram
 | `web/app.js` | The page: polling, editing, toolbar, menus, dialogs, the markdown source panel |
 | `web/layout.js` | The pane tree of the HTML view: tabs, splits, drag and drop, dividers. Knows nothing about markbridge |
 | `web/app.css` | Styles, with tokens for light and dark |
+| `web/mermaid.js` | Loads Mermaid as a module and registers the icon sets |
 | `web/theme.js` | Applies the saved theme before first paint |
 | `web/index.html` | The page skeleton |
 | `vendor/` | markdown-it, KaTeX, highlight.js, Mermaid, github-markdown-css, pinned and checksummed |
