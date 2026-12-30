@@ -69,7 +69,7 @@ mermaid block and some math:
 - [ ] Cmd/Ctrl+click a web, local and `#heading` link: dialog with the full target, Cancel opens nothing, a plain click edits
 - [ ] HTML file (`:Markbridge` on an .html buffer with a linked local stylesheet, an `@import`, and an https stylesheet): text edits in the preview reach the source and leave other lines alone; Enter makes `<br>`; paste is plain; CSS tabs appear, edits there restyle the preview; edit the CSS in nvim (unsaved) and the preview follows; the remote tab is locked and *Load a read-only copy* works; Save writes both files
 - [ ] A raw `<img onerror=…>` or `javascript:` link in a markdown paragraph does nothing (check the console for a CSP message)
-- [ ] IME composition (for example Japanese or Chinese input) does not split or commit mid-composition
+- [ ] IME composition (for example Japanese or Chinese input) does not split or commit mid-composition; Cmd/Ctrl+S while still composing saves without the uncommitted text, which reaches nvim afterwards
 - [ ] Backspace at the start and end of a block does not merge or delete neighbours
 - [ ] Edit in nvim while the page is open: the page follows; edit on the page and in nvim at once: the page reports "nvim changed first"
 - [ ] `:checktime` flow: change the file from another process; the page updates. Repeat with unsaved nvim edits: nvim keeps them and the page shows a notice
@@ -87,11 +87,15 @@ mermaid block and some math:
 Press the key or button straight after the last character, without waiting. Then check the file on
 disk (save) or the buffer (undo, refresh). Run it in Safari too.
 
+- [ ] Safari: type a bracketed frontmatter value, pause, continue: the text stays in that field
 - [ ] Cmd/Ctrl+S in a paragraph, a table cell and a new block opened with Enter
 - [ ] Cmd/Ctrl+S in the markdown source panel, a code block, a frontmatter field
 - [ ] Cmd/Ctrl+S in an HTML file: the rendered page (Safari: with editing allowed), the source tab, a stylesheet tab
 - [ ] Type in the source panel and click undo: the words go, and redo brings them back
 - [ ] Type in the source panel and click refresh: the words stay
+- [ ] Edit the comment on `draft: true # wip`: it stays a comment
+- [ ] HTML preview: Shift+Enter or Enter in a heading, then type in a list item, save: both stay
+- [ ] Type in a paragraph, then in the source panel, save: both stay
 - [ ] Two frontmatter fields one after the other: both stay; `One: x # y` in a title is written in quotes
 - [ ] The hide-source button lights up and goes out; in Safari the pencil button is lit while editing is allowed
 
