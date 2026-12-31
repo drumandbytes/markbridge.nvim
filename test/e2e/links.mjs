@@ -314,9 +314,9 @@ add('links: typing after a link in the HTML preview stays outside it', async (b,
 
 const A = '[old](https://a.example/)', H = '<a href="https://a.example/">old</a>';
 const leave = async b => { await b.eval(() => document.activeElement.blur()); await sleep(700); };
-const endOf = async (b, sel) => clickEnd(b, await b.eval(s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel));
+export const endOf = async (b, sel) => clickEnd(b, await b.eval(s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel));
 // A synthetic paste into whatever has the focus, the preview frame included.
-const paste = (b, text) => b.eval(t => {
+export const paste = (b, text) => b.eval(t => {
   let el = document.activeElement;
   if (el.localName === 'iframe') el = el.contentDocument.activeElement;
   const dt = new DataTransfer();
