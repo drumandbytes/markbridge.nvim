@@ -1,6 +1,7 @@
 // Nothing typed may be lost: save, undo and refresh straight after typing, before any debounce has fired.
 import { sleep, MOD } from './driver.mjs';
-import { add, start, md, html, until, rect, frameRect, clickEnd, toEnd, clickText, FILES } from './cases.mjs';
+import { paste, endOf } from './links.mjs';
+import { add, start, md, html, until, rect, frameRect, clickEnd, toEnd, clickText, hover, FILES } from './cases.mjs';
 
 const save = b => b.press(`${MOD}+s`);
 const button = (b, f) => b.eval(x => document.querySelector(`[data-f="${x}"]`).click(), f);
@@ -203,3 +204,136 @@ add('save flush: typing in a stylesheet straight after a save', (b, ok) => html(
   await b.type('/*TWO*/'); await save(b);
   await onDisk(ok, fx, '/*ONE*//*TWO*/', 'a.css');
 }));
+
+// Firefox keeps a line break at a link's end inside the link, as it does without a save.
+const LINK = '[old](https://a.example/)', A = '<a href="https://a.example/">old</a>';
+
+add('save flush: type, paste and Shift+Enter next to a link', (b, ok) => md(b, ok, async fx => {
+  const then = async (what, want) => {
+    await save(b);
+    ok(what, await until(() => fx.disk('doc.md').includes(want)), fx.disk('doc.md'));
+    await b.eval(() => document.activeElement.blur()); await sleep(1000); // :write bumps changedtick: let the redraw pass
+  };
+  await endOf(b, '#doc p:nth-of-type(1)'); await b.type(' typed'); await then('typed text', `a ${LINK} typed\n`);
+  await endOf(b, '#doc p:nth-of-type(2)'); await paste(b, ' pasted'); await then('pasted text', `b ${LINK} pasted\n`);
+  await endOf(b, '#doc p:nth-of-type(3)'); await b.press('Shift+Enter'); await b.type('next'); await then('line break', b.name === 'firefox' ? 'c [old  \n](https://a.example/)next\n' : `c ${LINK}  \nnext\n`);
+}, { 'doc.md': `a ${LINK}\n\nb ${LINK}\n\nc ${LINK}\n\none\n` }));
+
+add('save flush: type, paste and Shift+Enter next to a link in the HTML preview', async (b, ok) => {
+  const fx = await start({ 'p.html': `<!DOCTYPE html>\n<html><body>\n<p>a ${A}</p>\n<p>b ${A}</p>\n<p>c ${A}</p>\n</body></html>\n` }, 'p.html', 'html', b.name === 'safari' ? ', safari_edit = true' : '');
+  try {
+    await b.open(fx.url);
+    const end = async n => clickEnd(b, await frameRect(b, 'p', n));
+    const then = async (what, want) => {
+      await save(b);
+      ok(what, await until(() => want.test(fx.disk('p.html'))), fx.disk('p.html'));
+      await sleep(1000);
+    };
+    await end(0); await b.type(' typed'); await then('typed text', /a <a [^>]*>old<\/a>( |&nbsp;)typed<\/p>/);
+    await end(1); await paste(b, ' pasted'); await then('pasted text', /b <a [^>]*>old<\/a>( |&nbsp;)pasted<\/p>/);
+    await end(2); await b.press('Shift+Enter'); await b.type('next'); await then('line break', b.name === 'firefox' ? /c <a [^>]*>old<br><\/a>next<\/p>/ : /c <a [^>]*>old<\/a><br>next<\/p>/);
+  } finally { fx.stop(); }
+});
+
+add('save flush: the HTML preview, then at once a stylesheet tab, keeps the text', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await until(() => b.eval(() => [...document.querySelectorAll('button.ptab')].some(t => t.textContent.includes('a.css'))));
+  await clickEnd(b, await frameRect(b, 'h1')); await b.type(' HEAD'); await clickText(b, 'button.ptab', 'a.css');
+  await sleep(1000); await save(b);
+  await onDisk(ok, fx, 'Hello HEAD', 'p.html');
+}));
+
+add('save flush: the block menu, opened at once, keeps the typed text', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  const h = await frameRect(b, 'h1');
+  await hover(b, h); await clickEnd(b, h); await b.type(' HEAD');
+  await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(1000);
+  await clickText(b, '#fhnd .menu button', 'Duplicate'); await sleep(1000); await save(b);
+  ok('both copies have the typed text', await until(() => fx.disk('p.html').split('Hello HEAD').length === 3), fx.disk('p.html'));
+}));
+
+// The line break adds an element, so every block below it is renumbered while a second action is on its way.
+const breakInHeading = async b => {
+  await htmlPage(b);
+  await until(() => b.eval(() => [...document.querySelectorAll('button.ptab')].some(t => t.textContent.includes('a.css'))));
+  await clickEnd(b, await frameRect(b, 'h1')); await b.press('Shift+Enter'); await b.type('NEXT');
+};
+const tabThenType = async (b, sel, text) => {
+  await clickText(b, 'button.ptab', 'a.css');
+  await until(() => b.eval(s => !!document.querySelector('#file iframe').contentDocument.querySelector(s + '[contenteditable="true"]'), sel));
+  await clickEnd(b, await frameRect(b, sel)); await b.type(text);
+};
+
+add('save flush: a line break, a tab at once, then another block of the redrawn page', (b, ok) => html(b, ok, async fx => {
+  await breakInHeading(b); await tabThenType(b, 'li', ' ITEM');
+  await sleep(1000); await save(b);
+  await onDisk(ok, fx, 'one ITEM', 'p.html');
+  const disk = fx.disk('p.html');
+  ok('the line break and the list stay', /Hello<br[^>]*>NEXT/.test(disk) && disk.includes('<ul>') && disk.includes('<li>two</li>'), disk);
+}));
+
+add('save flush: a line break, then at once the block menu deletes the block it was opened on', (b, ok) => html(b, ok, async fx => {
+  await breakInHeading(b);
+  await hover(b, await frameRect(b, 'p', 2)); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(1000);
+  await clickText(b, '#fhnd .menu button', 'Delete'); await sleep(1000); await save(b);
+  ok('the paragraph is gone', await until(() => !fx.disk('p.html').includes('the link')), fx.disk('p.html'));
+  const text = fx.text();
+  ok('the line break and the other blocks stay', /Hello<br[^>]*>NEXT/.test(text) && text.includes('<li>two</li>') && text.includes('<p>deep</p>mixed block'), text);
+}));
+
+add('save flush: the same block typed again in the redrawn page is refused with a note', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await until(() => b.eval(() => [...document.querySelectorAll('button.ptab')].some(t => t.textContent.includes('a.css'))));
+  await clickEnd(b, await frameRect(b, 'h1')); await b.type(' HEAD'); await tabThenType(b, 'h1', ' MORE');
+  ok('the note is shown', await until(() => b.eval(() => document.body.innerText.includes('redrawn under your edit'))));
+  await save(b);
+  await onDisk(ok, fx, 'Hello HEAD', 'p.html');
+}));
+
+add('save flush: the note about a refused edit stays when another edit follows it', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await until(() => b.eval(() => [...document.querySelectorAll('button.ptab')].some(t => t.textContent.includes('a.css'))));
+  await clickEnd(b, await frameRect(b, 'h1')); await b.type(' HEAD'); await tabThenType(b, 'h1', ' MORE');
+  await clickEnd(b, await frameRect(b, 'li')); await b.type(' ITEM');
+  ok('the other edit arrives', await until(() => fx.text().includes('one ITEM')), fx.lines());
+  await sleep(200);
+  ok('the note is still shown', await b.eval(() => document.body.innerText.includes('redrawn under your edit')));
+}));
+
+add('save flush: the block handle hides when nvim adds an element above its block', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await hover(b, await frameRect(b, 'p', 2));
+  fx.ex("call append(search('<body', 'w'), '<h2>new</h2>')");
+  await until(() => b.eval(() => !!document.querySelector('#file iframe').contentDocument?.querySelector('h2')));
+  await sleep(500);
+  await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(500);
+  await b.eval(() => { const h = document.querySelector('#fhnd'); if (!h.hidden && !h.querySelector('.menu').hidden) [...h.querySelectorAll('.menu button')].find(x => x.textContent === 'Delete')?.click(); });
+  await sleep(1000);
+  const text = fx.text();
+  ok('no other block is deleted', text.includes('<p>deep</p>') && text.includes('the link'), fx.lines());
+}));
+
+// Click into the middle of a source pane right after a page edit: the edit lands above the caret and moves the text.
+const caretAfter = (b, sel, word) => b.eval((s, w) => { const t = document.querySelector(s); t.focus(); const at = t.value.indexOf(w) + w.length; t.setSelectionRange(at, at); }, sel, word);
+
+add('save flush: a click into the markdown source right after a page edit keeps the caret', (b, ok) => md(b, ok, async fx => {
+  await sourcePanel(b);
+  await para(b); await b.type(' PAGE'); await caretAfter(b, '#msrc textarea', 'third'); await sleep(800);
+  await b.type('XX'); await save(b);
+  await onDisk(ok, fx, 'thirdXX paragraph');
+  ok('the paragraph edit is still there', fx.disk('doc.md').includes('plain words here PAGE'), fx.disk('doc.md'));
+}, DOC));
+
+add('save flush: a click into the HTML source right after a preview edit keeps the caret', (b, ok) => html(b, ok, async fx => {
+  await htmlPage(b);
+  await clickEnd(b, await frameRect(b, 'h1')); await b.type(' HEAD'); await caretAfter(b, '#file textarea', 'deep'); await sleep(800);
+  await b.type('XX'); await save(b);
+  await onDisk(ok, fx, '<p>deepXX</p>', 'p.html');
+  ok('the preview edit is still there', fx.disk('p.html').includes('Hello HEAD'), fx.disk('p.html'));
+}));
+
+add('save flush: the second of two frontmatter fields with one key', (b, ok) => md(b, ok, async fx => {
+  await b.eval(() => { const i = document.querySelectorAll('.mb-fm input')[1]; i.value = 'Two X'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await save(b);
+  await onDisk(ok, fx, 'title: One\ntitle: Two X\n');
+}, { 'doc.md': '---\ntitle: One\ntitle: Two\n---\n\nbody\n' }));
