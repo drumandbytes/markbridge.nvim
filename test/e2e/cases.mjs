@@ -578,10 +578,21 @@ add('markdown: source panel beside or under the page, hidden by default', (b, ok
 }));
 
 add('html: safari_edit = true: Safari edits the page, scripts still cannot run; other browsers keep the strict sandbox', (b, ok) => html(b, ok, async fx => {
-  const r = await b.eval(() => { const f = document.querySelector('#file iframe'); return { sandbox: f.getAttribute('sandbox'), scriptRan: f.contentDocument.title === 'ran', csp: !!f.contentDocument.querySelector('meta[http-equiv="Content-Security-Policy"]'), editable: f.contentDocument.querySelectorAll('[contenteditable="true"]').length }; });
+  const r = await b.eval(() => { const f = document.querySelector('#file iframe'); return { sandbox: f.getAttribute('sandbox'), scriptRan: f.contentDocument.title === 'ran', editable: f.contentDocument.querySelectorAll('[contenteditable="true"]').length }; });
   ok('no script of the file runs', !r.scriptRan);
-  if (b.name !== 'safari') return ok('the sandbox stays script-less outside Safari', r.sandbox === 'allow-same-origin' && !r.csp, r);
-  ok('Safari gets allow-scripts together with a CSP that blocks every script', r.sandbox === 'allow-same-origin allow-scripts' && r.csp, r);
+  if (b.name !== 'safari') return ok('the sandbox stays script-less outside Safari', r.sandbox === 'allow-same-origin', r);
+  ok('Safari gets allow-scripts', r.sandbox === 'allow-same-origin allow-scripts', r);
+  // load() replaces the document the meta came in; its policy stays, so ask the policy rather than look for the tag
+  const csp = await b.eval(async () => {
+    const d = document.querySelector('#file iframe').contentDocument, seen = [], s = d.createElement('script');
+    d.addEventListener('securitypolicyviolation', e => seen.push(e.originalPolicy));
+    s.textContent = 'document.title = "ran"';
+    d.body.append(s); d.body.setAttribute('onclick', 'document.title = "ran"'); d.body.click();
+    await new Promise(res => setTimeout(res, 200));
+    s.remove(); d.body.removeAttribute('onclick');
+    return { ran: d.title === 'ran', none: seen.some(p => p.includes("script-src 'none'")) };
+  });
+  ok('and a CSP that blocks every script', !csp.ran && csp.none, csp);
   await clickEnd(b, await frameRect(b, 'p', 0)); await b.type(' SAFARI');
   ok('typing in the rendered page reaches the nvim buffer', await until(() => /<p>Some <b>bold<\/b> text © here\. SAFARI<\/p>/.test(fx.text())), fx.lines());
 }, ", safari_edit = true"));
