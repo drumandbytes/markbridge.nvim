@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.0](https://github.com/drumandbytes/markbridge.nvim/compare/v0.5.1...v0.6.0) (2027-01-02)
+
+
+### Features
+
+* follow links in the preview with cmd/ctrl+click ([fae6d5a](https://github.com/drumandbytes/markbridge.nvim/commit/fae6d5a108de96e0986a847446c0dfa46a1f6409))
+* update mermaid to 13.0.0 with math, hand-drawn, icons and elk ([239c73f](https://github.com/drumandbytes/markbridge.nvim/commit/239c73fe35295c2d692430475b047232f3dc737d))
+
+
+### Bug Fixes
+
+* apply the server theme once when browser storage is blocked ([c75acbb](https://github.com/drumandbytes/markbridge.nvim/commit/c75acbbd862e7a115215fc4608137aefa4fd1ac8))
+* draw the right icon for fa-star-half-o and fa-circle-thin ([022c267](https://github.com/drumandbytes/markbridge.nvim/commit/022c267dc9e8d315ee2a6ec67b77e0f2a1aec627))
+* keep edits refused after :write or changed under an insertion ([1bab39e](https://github.com/drumandbytes/markbridge.nvim/commit/1bab39e045ae72b2594d34aa126118b8458e5229))
+* keep typed text where it was typed when saving ([ba158ee](https://github.com/drumandbytes/markbridge.nvim/commit/ba158eee8faf34e270c1d20bab35988fc58037ac))
+* sandbox served svgs so a framed one runs no script ([b5914f1](https://github.com/drumandbytes/markbridge.nvim/commit/b5914f1c7a48bc8b52b454ca1961b549a4f97bea))
+* send every waiting edit before save, undo and refresh ([964e5a9](https://github.com/drumandbytes/markbridge.nvim/commit/964e5a974db5d7b309067032e887380985f2c916))
+
 ## [0.5.1](https://github.com/drumandbytes/markbridge.nvim/compare/v0.5.0...v0.5.1) (2026-12-04)
 
 
