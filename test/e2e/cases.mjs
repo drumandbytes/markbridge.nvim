@@ -588,7 +588,7 @@ add('html layout: split, stack, drag tabs between panes, resize, hide, remember'
   await b.eval(() => document.querySelector('[data-f="lhide"]').click());
   p = await panes(b);
   ok('hiding leaves only the preview, full width', p.length === 1 && p[0].tabs.join() === 'Preview' && p[0].w > 900, p);
-  ok('and the preview still works while hidden', await b.eval(() => document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length > 2));
+  ok('and the preview still works while hidden', await until(() => b.eval(() => document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length > 2)));
   await b.eval(() => document.querySelector('[data-f="lhide"]').click());
   ok('showing it again restores the panes', (await panes(b)).length === 2);
   await b.eval(() => document.querySelector('[data-f="lreset"]').click());
