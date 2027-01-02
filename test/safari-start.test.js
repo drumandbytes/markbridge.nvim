@@ -28,7 +28,7 @@ async function start(t, fails, message = TIMEOUT) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-safaridriver-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'safaridriver'), stub, { mode: 0o755 });
-  const env = { SAFARIDRIVER: path.join(dir, 'safaridriver'), CI: 'true', STUB_FAILS: String(fails), STUB_MESSAGE: message };
+  const env = { SAFARIDRIVER: path.join(dir, 'safaridriver'), CI: 'true', STUB_FAILS: String(fails), STUB_MESSAGE: message, GITHUB_OUTPUT: path.join(dir, 'output') };
   const old = Object.keys(env).map(k => [k, process.env[k]]);
   Object.assign(process.env, env);
   const logged = t.mock.method(console, 'log', () => {});
@@ -38,6 +38,7 @@ async function start(t, fails, message = TIMEOUT) {
   }
   await browser?.close();
   const log = fs.readFileSync(path.join(dir, 'log'), 'utf8').split('\n');
+  const output = fs.existsSync(env.GITHUB_OUTPUT) ? fs.readFileSync(env.GITHUB_OUTPUT, 'utf8') : '';
   const drivers = log.filter(l => l.startsWith('driver '));
   assert.ok(drivers.every(l => l.endsWith('--diagnose')), drivers.join());
   const alive = pid => { try { return process.kill(pid, 0); } catch { return false; } };
@@ -46,7 +47,7 @@ async function start(t, fails, message = TIMEOUT) {
   t.after(() => pids.filter(alive).forEach(pid => process.kill(pid)));
   for (let i = 0; i < 40 && pids.some(alive); i++) await new Promise(r => setTimeout(r, 25));
   assert.deepStrictEqual(pids.filter(alive), [], 'every driver is stopped');
-  return { error, drivers: drivers.length, warnings: logged.mock.calls.map(c => c.arguments[0]).filter(l => l.startsWith('::warning::')) };
+  return { error, output, drivers: drivers.length, warnings: logged.mock.calls.map(c => c.arguments[0]).filter(l => l.startsWith('::warning::')) };
 }
 
 test('a slow first Safari launch gets one more driver, with a warning', async t => {
@@ -55,6 +56,7 @@ test('a slow first Safari launch gets one more driver, with a warning', async t 
   assert.strictEqual(r.error, undefined);
   assert.strictEqual(r.drivers, 2);
   assert.strictEqual(r.warnings.length, 1);
+  assert.strictEqual(r.output, 'safari_retried=true\n');
   assert.match(r.warnings[0], /timed out while connecting/);
 });
 
@@ -71,5 +73,6 @@ test('any other session error fails at once, with the setup advice', async t => 
   if (!r) return;
   assert.strictEqual(r.drivers, 1);
   assert.strictEqual(r.warnings.length, 0);
+  assert.strictEqual(r.output, '');
   assert.match(r.error, /--enable/);
 });

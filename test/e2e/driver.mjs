@@ -6,7 +6,7 @@
 //   type(text), press('Control+End')
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { appendFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAC = process.platform === 'darwin';
@@ -98,7 +98,7 @@ async function safariBrowser() {
   if (screenLocked()) throw new Error('the screen is locked, and Safari cannot be driven then: unlock it and run again');
   const start = async () => {
     const port = 4400 + Math.floor(Math.random() * 400);
-    // --diagnose logs to ~/Library/Logs/com.apple.WebDriver/, which CI uploads when the job fails
+    // --diagnose logs to ~/Library/Logs/com.apple.WebDriver/, which CI uploads when the job fails or a launch was retried
     // SAFARIDRIVER: a stand-in for test/safari-start.test.js
     const drv = spawn(process.env.SAFARIDRIVER || '/usr/bin/safaridriver', ['-p', String(port), ...(process.env.CI ? ['--diagnose'] : [])], { stdio: 'ignore' });
     const base = `http://127.0.0.1:${port}`;
@@ -121,6 +121,7 @@ async function safariBrowser() {
   const { drv, base, storageLost } = await probe().catch(e => {
     if (!slowLaunch(e)) throw e;
     console.log(`::warning::Safari did not start, trying once more with a new safaridriver: ${e.message.replace(/\s+/g, ' ')}`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'safari_retried=true\n');
     return probe();
   });
   if (storageLost) console.log('! Safari is losing localStorage between script calls: the page then redraws on every poll, so focus and\n  "remembered" cases fail. Quit Safari, run `pkill safaridriver`, and run again.');
