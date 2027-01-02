@@ -88,7 +88,9 @@ async function puppeteerSession(name, browser) {
 const WD_KEYS = { Enter: '', End: '', Home: '', Escape: '', Tab: '', Backspace: '', Control: '', Meta: '', Shift: '', Alt: '', ArrowUp: '', ArrowDown: '' };
 
 // A locked screen gives Safari's window no focus: typing and saving then fail all over the place.
-export const screenLocked = () => MAC && /CGSSessionScreenIsLocked<\/key>\s*<true/.test(execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a'], { encoding: 'utf8' }));
+export const screenLocked = () => {
+  try { return MAC && /CGSSessionScreenIsLocked<\/key>\s*<true/.test(execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a'], { encoding: 'utf8' })); } catch { return false; }
+};
 
 async function safariBrowser() {
   if (screenLocked()) throw new Error('the screen is locked, and Safari cannot be driven then: unlock it and run again');
@@ -98,23 +100,24 @@ async function safariBrowser() {
   let up = false;
   for (let i = 0; i < 400 && !up; i++) { try { up = (await fetch(base + '/status')).ok; } catch {} if (!up) await sleep(25); }
   if (!up) { drv.kill(); throw new Error('safaridriver did not start'); }
-  const storageLost = await losesStorage(base);
+  let storageLost;
+  try { storageLost = await losesStorage(drv, base); } catch (e) { drv.kill(); throw e; }
   if (storageLost) console.log('! Safari is losing localStorage between script calls: the page then redraws on every poll, so focus and\n  "remembered" cases fail. Quit Safari, run `pkill safaridriver`, and run again.');
-  return { session: () => safariSession(base), alive: () => drv.exitCode === null, close: () => drv.kill(), storageLost };
+  return { session: () => safariSession(drv, base), alive: () => !drv.killed && drv.exitCode === null && drv.signalCode === null, close: () => drv.kill(), storageLost };
 }
 
-async function losesStorage(base) {
+async function losesStorage(drv, base) {
   const srv = createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<p>storage check</p>'); }).listen(0, '127.0.0.1');
   let b;
   try {
-    b = await safariSession(base);
+    b = await safariSession(drv, base);
     await b.open(`http://127.0.0.1:${srv.address().port}/`);
     await b.eval(() => localStorage.setItem('mb-check', '1'));
     return (await b.eval(() => localStorage.getItem('mb-check'))) !== '1';
   } finally { await b?.close(); srv.closeAllConnections(); srv.close(); }
 }
 
-async function safariSession(base) {
+async function safariSession(drv, base) {
   const req = async (method, path, body) => {
     const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = await r.json();
@@ -171,7 +174,8 @@ async function safariSession(base) {
       await key('keyUp');
     },
     shot: async path => writeFileSync(path, Buffer.from(await s('GET', '/screenshot'), 'base64')),
-    close: async () => { try { await s('DELETE', ''); } catch {} },
+    // Safari allows one session at a time: one that will not close takes the driver with it, and the next case starts another
+    close: async () => { try { await s('DELETE', ''); } catch { drv.kill(); } },
   };
 }
 
