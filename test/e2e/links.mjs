@@ -172,7 +172,7 @@ add('links: "do not ask again" for one URL, a site, or everything, and reset', w
     await md(b, ok, async fx => {
       await b.eval(() => localStorage.removeItem('markbridge-links'));
       const link = async n => at(b, `#doc a[href$="${n}"]`);
-      const go = async (n, followed) => { const p = await link(n); const q = await modAsk(b, p, followed); await sleep(300); await b.front(); return q; };
+      const go = async (n, followed) => { const p = await link(n); const q = await modAsk(b, p, followed); await sleep(300); await b.front(); return q || (await question(b)) || ''; }; // a late question counts too
       const hits = n => [...s.hits, ...other.hits].filter(h => h === '/' + n).length;
       const choose = async (n, value) => { await go(n); await answer(b, true, value); await until(() => hits(n)); await b.front(); };
 
@@ -207,7 +207,7 @@ add('links: a trusted folder covers what is really below it, and nothing beside 
   fx.ex('filetype on | set hidden');
   const root = realpathSync(fx.dir);
   const back = async () => { fx.ex(`buffer ${fx.dir}/doc.md`); await until(() => b.eval(() => !!document.querySelector('#doc a[href="a/b/x.md"]'))); };
-  const go = async (n, followed) => modAsk(b, await at(b, `#doc a[href="${n}"]`), followed);
+  const go = async (n, followed) => { const q = await modAsk(b, await at(b, `#doc a[href="${n}"]`), followed); await sleep(300); return q || (await question(b)) || ''; };
 
   ok('a local file asks with its path', (await go('a/b/x.md')) === `${root}/a/b/x.md`);
   ok('and names the folder it would trust', await b.eval(f => window.mbShade.querySelector('dialog').textContent.includes(f), `${root}/a/b/`));
@@ -224,7 +224,7 @@ add('links: a trusted folder covers what is really below it, and nothing beside 
 add('links: document CSS cannot hide, restyle or cover the question', withSink((b, ok, s) => md(b, ok, async () => {
   await b.eval(() => localStorage.removeItem('markbridge-links'));
   const pop = await at(b, '#show');
-  await b.click(pop.x, pop.y);  // a popover already in the top layer
+  await b.click(pop.x, pop.y); // a popover already in the top layer
   const q = await modAsk(b, await at(b, '#doc a[href$="/web"]'));
   ok('it asks', q === `${s.url}/web`, q);
   ok('the hostile style is in the page', await b.eval(() => [...document.querySelectorAll('#doc style')].some(e => e.sheet?.cssRules.length === 3)));

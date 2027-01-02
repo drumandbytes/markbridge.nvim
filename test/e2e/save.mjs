@@ -305,6 +305,7 @@ add('save flush: the note about a refused edit stays when another edit follows i
 add('save flush: the block handle hides when nvim adds an element above its block', (b, ok) => html(b, ok, async fx => {
   await htmlPage(b);
   await hover(b, await frameRect(b, 'p', 2));
+  ok('the handle is shown', await until(() => b.eval(() => !document.querySelector('#fhnd').hidden)));
   fx.ex("call append(search('<body', 'w'), '<h2>new</h2>')");
   await until(() => b.eval(() => !!document.querySelector('#file iframe').contentDocument?.querySelector('h2')));
   await settled(b);

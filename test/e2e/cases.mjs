@@ -106,7 +106,7 @@ export const frameRect = async (b, sel, nth = 0) => {
 };
 export const clickEnd = async (b, r) => { await b.click(r.x + r.w - 4, r.y + r.h / 2); await b.press('End'); };
 export const toEnd = b => b.eval(() => { const t = document.querySelector('#file textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
-export const hover = async (b, r) => { await b.move(r.x + r.w / 2 - 3, r.y + r.h / 2 - 3); await b.move(r.x + r.w / 2, r.y + r.h / 2);  };
+export const hover = async (b, r) => { await b.move(r.x + r.w / 2 - 3, r.y + r.h / 2 - 3); await b.move(r.x + r.w / 2, r.y + r.h / 2); };
 export const clickText = (b, sel, text) => b.eval((s, t) => { const e = [...document.querySelectorAll(s)].find(x => x.textContent.includes(t)); if (!e) return false; e.click(); return true; }, sel, text);
 export const pageHas = (b, text) => b.eval(t => document.body.innerText.includes(t) || (document.querySelector('#file iframe') && document.querySelector('#file iframe').contentDocument.body.innerText.includes(t)), text);
 const inFrame = (b, fn) => b.eval(fn); // fn carries its own iframe lookup (page functions can't close over the runner)
@@ -268,12 +268,13 @@ add('security: token, Host and traversal guards', (b, ok) => md(b, ok, async fx 
 }));
 
 // ---- HTML files ----------------------------------------------------------------------------------
+const framed = b => until(() => b.eval(() => { const f = document.querySelector('#file iframe'); return f && f.contentDocument && f.contentDocument.querySelectorAll('[data-mb]').length > 2; }));
 export async function html(b, ok, fn, config) {
   const cfg = (config || '') + (b.name === 'safari' && !/safari_edit/.test(config || '') ? ', safari_edit = true' : ''); // Safari edits the page only with it
   const fx = await start(FILES, 'p.html', 'html', cfg);
   try {
     await b.open(fx.url);
-    await until(() => b.eval(() => { const f = document.querySelector('#file iframe'); return f && f.contentDocument && f.contentDocument.querySelectorAll('[data-mb]').length > 2; }));
+    await framed(b);
     await until(() => b.eval(() => document.querySelectorAll('button.ptab').length >= 5)); // stylesheets open asynchronously
     await settled(b); // and the first poll records their versions
     await fn(fx);
@@ -527,6 +528,7 @@ const hostile = [
 ];
 add('markdown: a diagram cannot turn HTML labels on', (b, ok) => md(b, ok, async () => {
   ok('the hostile diagrams are drawn', await drawn(b, hostile.length), await b.eval(() => document.querySelectorAll('#doc .language-mermaid svg').length));
+  await sleep(1000); // onerror fires after the drawing
   const r = await b.eval(() => ({ html: document.querySelectorAll('.language-mermaid foreignObject, .language-mermaid img, .language-mermaid b').length, pwned: !!window.pwned }));
   ok('no HTML element comes out of a label', r.html === 0 && !r.pwned, r);
 }, diagrams(...hostile)));
@@ -648,14 +650,14 @@ add('html: Safari without safari_edit shows the page read-only and says why', (b
 add('html: the Safari editing switch in the toolbar (off by default, remembered)', (b, ok) => html(b, ok, async fx => {
   const st = () => b.eval(() => ({ btnHidden: document.querySelector('[data-f="sedit"]').hidden, editable: document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length }));
   if (b.name !== 'safari') return ok('the switch is hidden outside Safari', (await st()).btnHidden);
-  await b.eval(() => localStorage.removeItem('markbridge-safari-edit')); await b.reload(); await settled(b);
+  await b.eval(() => localStorage.removeItem('markbridge-safari-edit')); await b.reload(); await settled(b); await framed(b);
   let r = await st();
   ok('off by default: the button is shown, nothing is editable', !r.btnHidden && r.editable === 0, r);
   await b.eval(() => document.querySelector('[data-f="sedit"]').click());
   ok('the button turns editing on', await until(async () => (await st()).editable > 2));
   await clickEnd(b, await frameRect(b, 'p', 0)); await b.type(' SWITCH');
   ok('and typing reaches nvim', await until(() => /here\. SWITCH<\/p>/.test(fx.text())), fx.lines());
-  await b.reload(); await settled(b);
+  await b.reload(); await settled(b); await framed(b);
   ok('the choice is remembered after a reload', (await st()).editable > 2);
   await b.eval(() => document.querySelector('[data-f="sedit"]').click());
   ok('the button turns it off again', await until(async () => (await st()).editable === 0));
