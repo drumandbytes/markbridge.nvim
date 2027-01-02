@@ -92,16 +92,31 @@ export const screenLocked = () => {
   try { return MAC && /CGSSessionScreenIsLocked<\/key>\s*<true/.test(execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a'], { encoding: 'utf8' })); } catch { return false; }
 };
 
+const slowLaunch = e => e.message.includes('session not created') && e.message.includes('timed out while connecting to a Safari instance');
+
 async function safariBrowser() {
   if (screenLocked()) throw new Error('the screen is locked, and Safari cannot be driven then: unlock it and run again');
-  const port = 4400 + Math.floor(Math.random() * 400);
-  const drv = spawn('/usr/bin/safaridriver', ['-p', String(port)], { stdio: 'ignore' });
-  const base = `http://127.0.0.1:${port}`;
-  let up = false;
-  for (let i = 0; i < 400 && !up; i++) { try { up = (await fetch(base + '/status')).ok; } catch {} if (!up) await sleep(25); }
-  if (!up) { drv.kill(); throw new Error('safaridriver did not start'); }
-  let storageLost;
-  try { storageLost = await losesStorage(drv, base); } catch (e) { drv.kill(); throw e; }
+  // SAFARIDRIVER points the tests of this start-up at a stand-in.
+  const start = async () => {
+    const port = 4400 + Math.floor(Math.random() * 400);
+    // --diagnose logs to ~/Library/Logs/com.apple.WebDriver/, which CI uploads when the job fails
+    const drv = spawn(process.env.SAFARIDRIVER || '/usr/bin/safaridriver', ['-p', String(port), ...(process.env.CI ? ['--diagnose'] : [])], { stdio: 'ignore' });
+    const base = `http://127.0.0.1:${port}`;
+    let up = false;
+    for (let i = 0; i < 400 && !up; i++) { try { up = (await fetch(base + '/status')).ok; } catch {} if (!up) await sleep(25); }
+    if (!up) { drv.kill(); throw new Error('safaridriver did not start'); }
+    return { drv, base };
+  };
+  const probe = async () => {
+    const d = await start();
+    try { return { ...d, storageLost: await losesStorage(d.drv, d.base) }; } catch (e) { d.drv.kill(); throw e; }
+  };
+  // A CI runner's first Safari launch can outlast safaridriver's wait. That one error gets one more driver, here only.
+  const { drv, base, storageLost } = await probe().catch(e => {
+    if (!slowLaunch(e)) throw e;
+    console.log(`::warning::Safari did not start, trying once more with a new safaridriver: ${e.message.replace(/\s+/g, ' ')}`);
+    return probe();
+  });
   if (storageLost) console.log('! Safari is losing localStorage between script calls: the page then redraws on every poll, so focus and\n  "remembered" cases fail. Quit Safari, run `pkill safaridriver`, and run again.');
   return { session: () => safariSession(drv, base), alive: () => !drv.killed && drv.exitCode === null && drv.signalCode === null, close: () => drv.kill(), storageLost };
 }
@@ -127,7 +142,10 @@ async function safariSession(drv, base) {
   let sid;
   try {
     sid = (await req('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } })).sessionId;
-  } catch (e) { throw new Error('Safari did not start an automation session. Run `sudo safaridriver --enable`, and in Safari turn on Develop > Allow Remote Automation. (' + e.message + ')'); }
+  } catch (e) {
+    const advice = slowLaunch(e) ? '' : ' Run `sudo safaridriver --enable`, and in Safari turn on Develop > Allow Remote Automation.';
+    throw new Error(`Safari did not start an automation session.${advice} (${e.message})`);
+  }
   const s = (m, p, b) => req(m, `/session/${sid}${p}`, b);
   await s('POST', '/window/rect', { width: 1300, height: 900 }).catch(() => {});
   const actions = (id, type, list) => s('POST', '/actions', { actions: [{ type, id, ...(type === 'pointer' ? { parameters: { pointerType: 'mouse' } } : {}), actions: list }] });
