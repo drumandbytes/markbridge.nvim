@@ -375,10 +375,13 @@ const retype = async (b, dbl, frame) => {
   await b.type('new'); await sleep(900);
 };
 
+// A double click takes the following space on macOS only.
+const DBL = process.platform === 'darwin' ? 'seenew now' : 'see new now';
+
 for (const [how, dbl] of [['Backspace', false], ['a double click and Backspace', true]]) {
   add(`links: typing where ${how} removed a link adds no tags`, (b, ok) => md(b, ok, async fx => {
     await retype(b, dbl);
-    await writes(ok, 'markdown', fx, dbl ? 'seenew now\n' : 'see new now\n'); // a double click also takes the space
+    await writes(ok, 'markdown', fx, dbl ? `${DBL}\n` : 'see new now\n');
   }, { 'doc.md': `# T\n\nsee ${A} now\n\none\n\ntwo\n` }));
 
   add(`links: typing where ${how} removed a link in the HTML preview adds no tags`, async (b, ok) => {
@@ -386,7 +389,7 @@ for (const [how, dbl] of [['Backspace', false], ['a double click and Backspace',
     try {
       await b.open(fx.url);
       await retype(b, dbl, '#file iframe');
-      await writes(ok, 'HTML', fx, dbl ? '<p>seenew now</p>' : '<p>see new now</p>');
+      await writes(ok, 'HTML', fx, dbl ? `<p>${DBL}</p>` : '<p>see new now</p>');
     } finally { fx.stop(); }
   });
 }
