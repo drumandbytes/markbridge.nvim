@@ -54,7 +54,9 @@ async function worker(name, queue, tally) {
 }
 
 for (const name of wanted) {
-  if (!available[name]()) { console.log(`\n== ${name}: not installed, skipped`); summary.push([name, 'skipped']); continue; }
+  if (!available[name]()) { // a CI part must not pass by running nothing
+    console.log(`\n== ${name}: not installed, skipped`); summary.push([name, 'skipped']); if (flag('--part')) failed++; continue;
+  }
   const queue = cases.filter(c => (!only || c.name.includes(only)) && !c.skip?.includes(name)).filter((_, i) => i % parts === part - 1);
   const n = name === 'safari' ? 1 : Math.min(jobs, queue.length); // Safari has one keyboard focus
   console.log(`\n== ${name}: ${queue.length} cases${parts > 1 ? ` (part ${part}/${parts})` : ''}, ${n} at a time`);
@@ -68,4 +70,5 @@ for (const name of wanted) {
 console.log(`\nslowest of ${times.length} cases (${Math.round(times.reduce((a, t) => a + t[0], 0))}s in all):`);
 for (const [s, name, what] of times.sort((a, b) => b[0] - a[0]).slice(0, 15)) console.log(`${s.toFixed(1).padStart(6)}s ${name.padEnd(8)}${what}`);
 console.log('\n' + summary.map(([n, s]) => `${n.padEnd(8)} ${s}`).join('\n'));
-process.exit(failed ? 1 : 0);
+if (!times.length) console.log('✖ no cases ran');
+process.exit(failed || !times.length ? 1 : 0);

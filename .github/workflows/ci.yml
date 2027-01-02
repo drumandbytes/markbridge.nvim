@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels the run it replaces. Runs on main each get their own group, so none is cancelled or queued.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -58,12 +63,17 @@ jobs:
             ':(exclude,glob).github/ISSUE_TEMPLATE/**' ':(exclude)LICENSE'
           then echo e2e=false; else echo e2e=true; fi >> "$GITHUB_OUTPUT"
 
-  # Real Chromium and Firefox against a real headless Neovim.
+  # Real Chromium and Firefox against a real headless Neovim, each split over two runners.
   e2e:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [brave, firefox]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -78,16 +88,22 @@ jobs:
           version: stable
       - run: npm ci
       - name: Browser end-to-end tests
-        run: node test/e2e/run.mjs brave firefox
+        run: node test/e2e/run.mjs "$BROWSER" --part "$PART/2"
         env:
+          BROWSER: ${{ matrix.browser }}
+          PART: ${{ matrix.part }}
           E2E_SLOW: 2
 
-  # Safari only exists on macOS. It runs through safaridriver.
+  # Safari only exists on macOS. It runs through safaridriver, one case at a time, split over three runners.
   e2e-safari:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -103,8 +119,9 @@ jobs:
       - run: npm ci
       - run: sudo safaridriver --enable
       - name: Safari end-to-end tests
-        run: node test/e2e/run.mjs safari
+        run: node test/e2e/run.mjs safari --part "$PART/3"
         env:
+          PART: ${{ matrix.part }}
           E2E_SLOW: 2
 
   zizmor:
