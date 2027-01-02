@@ -1,7 +1,7 @@
 // More e2e cases: toolbar and shortcuts, blocks, rendering, conflicts, nvim-side events, remote resources.
 import http from 'node:http';
 import { sleep, MOD } from './driver.mjs';
-import { add, start, md, html, until, rect, frameRect, clickEnd, clickText, hover, pageHas, PNG } from './cases.mjs';
+import { add, start, md, html, until, settled, rect, frameRect, clickEnd, clickText, hover, pageHas, PNG } from './cases.mjs';
 
 const lines = fx => fx.lines();
 const dlg = b => b.eval(() => { const d = document.getElementById('dlg'); return d.hidden ? null : d.querySelector('.card').textContent; });
@@ -31,16 +31,16 @@ add('markdown: toolbar and shortcuts format the selection', (b, ok) => md(b, ok,
   ok('Cmd/Ctrl+I makes it italic', await until(() => lines(fx).includes('*plain words here*')), lines(fx));
   await selectAll(b); await b.eval(() => document.querySelector('[data-f="italic"]').click());
   ok('the toolbar button undoes it', await until(() => lines(fx).includes('plain words here')), lines(fx));
-  await sleep(700);
+  await settled(b);
   await b.eval(() => document.querySelector('[data-f="h2"]').click());
   ok('the H2 button makes a heading', await until(() => lines(fx).includes('## plain words here')), lines(fx));
-  await sleep(900);
+  await settled(b);
   await b.eval(() => document.querySelector('[data-f="p"]').click());
   ok('the paragraph button turns it back', await until(() => lines(fx).includes('plain words here')), lines(fx));
-  await sleep(900);
+  await settled(b);
   await b.eval(() => document.querySelector('[data-f="ul"]').click());
   ok('the bullet button makes a list item', await until(() => lines(fx).includes('- plain words here')), lines(fx));
-  await sleep(900);
+  await settled(b);
   await b.eval(() => document.querySelector('[data-f="ol"]').click());
   ok('the numbered button changes the list kind', await until(() => lines(fx).includes('1. plain words here')), lines(fx));
 }, { 'doc.md': PLAIN }));
@@ -48,21 +48,21 @@ add('markdown: toolbar and shortcuts format the selection', (b, ok) => md(b, ok,
 add('markdown: Enter opens a new block, the block menu turns and inserts', (b, ok) => md(b, ok, async fx => {
   const r = await para(b, 'plain words'); await clickEnd(b, r); await b.press('Enter'); await b.type('brand new');
   ok('Enter at the end starts a new paragraph below', await until(() => { const l = lines(fx); const i = l.indexOf('plain words here'); return i >= 0 && l.slice(i + 1).includes('brand new'); }), lines(fx));
-  await b.eval(() => document.activeElement && document.activeElement.blur()); await sleep(900);
-  await hover(b, await para(b, 'plain words')); await b.eval(() => document.querySelector('#hnd button').click()); await sleep(150);
+  await b.eval(() => document.activeElement && document.activeElement.blur()); await settled(b);
+  await hover(b, await para(b, 'plain words')); await b.eval(() => document.querySelector('#hnd button').click());
   await b.eval(() => document.querySelector('#menu button[data-a="turn:h2"]').click());
   ok('Turn into Heading 2', await until(() => lines(fx).includes('## plain words here')), lines(fx));
-  await sleep(700);
-  await hover(b, await para(b, 'plain words')); await b.eval(() => document.querySelector('#hnd button').click()); await sleep(150);
+  await settled(b);
+  await hover(b, await para(b, 'plain words')); await b.eval(() => document.querySelector('#hnd button').click());
   await b.eval(() => document.querySelector('#menu button[data-a="ins:ul"]').click());
   ok('Insert below: bullet list', await until(() => { const l = lines(fx), i = l.indexOf('## plain words here'); return i >= 0 && l.slice(i + 1, i + 5).some(x => /^- /.test(x)); }), lines(fx));
 }, { 'doc.md': PLAIN }));
 
 add('markdown: the block menu moves blocks up and down and deletes them', (b, ok) => md(b, ok, async fx => {
   const menu = async (text, action) => {
-    await hover(b, await para(b, text)); await sleep(300);
-    await b.eval(() => document.querySelector('#hnd button').click()); await sleep(150);
-    await b.eval(a => document.querySelector(`#menu button[data-a="${a}"]`).click(), action); await sleep(900);
+    await hover(b, await para(b, text));
+    await b.eval(() => document.querySelector('#hnd button').click());
+    await b.eval(a => document.querySelector(`#menu button[data-a="${a}"]`).click(), action); await settled(b);
   };
   await menu('three', 'up');
   ok('Move up swaps the block with the one above', await until(() => { const l = lines(fx); return l.indexOf('three') < l.indexOf('two') && l.indexOf('one') < l.indexOf('three'); }), lines(fx));
@@ -73,17 +73,17 @@ add('markdown: the block menu moves blocks up and down and deletes them', (b, ok
 }, { 'doc.md': 'one\n\ntwo\n\nthree\n' }));
 
 add('markdown: table buttons add and remove rows and columns', (b, ok) => md(b, ok, async fx => {
-  const cell = await rect(b, 'td[contenteditable="true"]'); await b.click(cell.x + 5, cell.y + cell.h / 2); await sleep(200);
+  const cell = await rect(b, 'td[contenteditable="true"]'); await b.click(cell.x + 5, cell.y + cell.h / 2);
   const press = op => b.eval(o => document.querySelector(`#tbl [data-op="${o}"]`).click(), op);
   const rows = () => lines(fx).filter(l => /^\|/.test(l)).length;
   const cols = () => (lines(fx).find(l => /^\|/.test(l)).match(/\|/g).length - 1);
   const r0 = rows(), c0 = cols();
   await press('addRow'); ok('+ row', await until(() => rows() === r0 + 1), lines(fx));
-  await b.click(cell.x + 5, cell.y + cell.h / 2); await sleep(300);
+  await b.click(cell.x + 5, cell.y + cell.h / 2);
   await press('addCol'); ok('+ col', await until(() => cols() === c0 + 1), lines(fx));
-  await b.click(cell.x + 5, cell.y + cell.h / 2); await sleep(300);
+  await b.click(cell.x + 5, cell.y + cell.h / 2);
   await press('delCol'); ok('- col', await until(() => cols() === c0), lines(fx));
-  await b.click(cell.x + 5, cell.y + cell.h / 2); await sleep(300);
+  await b.click(cell.x + 5, cell.y + cell.h / 2);
   await press('delRow'); ok('- row', await until(() => rows() === r0), lines(fx));
 }));
 
@@ -115,8 +115,7 @@ add('markdown: loose lists and indented code inside a list are editable', (b, ok
   const r = await para(b, 'beta');
   await clickEnd(b, r); await b.press('Tab');
   ok('Tab nests an item of a loose list', await until(() => lines(fx).some(l => /^ {2,4}[-*] beta/.test(l))), lines(fx));
-  await sleep(800); // the list is redrawn after the Tab
-  await sleep(800); // the list is redrawn after the Tab
+  await settled(b); // the list is redrawn after the Tab
   const c = await b.eval(() => { const e = document.querySelector('pre[data-k="icode"], [data-k="icode"]'); if (!e) return null; e.scrollIntoView({ block: 'center' }); const q = e.getBoundingClientRect(); return { x: q.left, y: q.top }; });
   if (!c) return ok('indented code inside a list is a raw-editable block', false);
   await b.click(c.x + 10, c.y + 10);
@@ -129,13 +128,13 @@ add('markdown: a conflicting edit shows both versions, and each choice does what
   const files = { 'doc.md': 'plain words here\n\nsecond paragraph\n' };
   return md(b, ok, async fx => {
     for (const choice of ['Keep nvim', 'Use mine']) {
-      fx.expr(`setline(1, 'plain words here')`); await sleep(1200);
+      fx.expr(`setline(1, 'plain words here')`); await settled(b);
       const r = await para(b, 'plain words'); await clickEnd(b, r); await b.type(' MINE');
       fx.expr(`setline(1, 'changed in nvim')`);
       ok(`${choice}: the dialog opens when both changed the block`, await until(async () => /both|nvim changed/i.test(await dlg(b) || ''), 8000), await dlg(b));
       const text = await dlg(b) || '';
       ok(`${choice}: it shows both versions`, /MINE/.test(text) && /changed in nvim/.test(text), text);
-      await dlgButton(b, choice); await sleep(900);
+      await dlgButton(b, choice); await settled(b);
       if (choice === 'Keep nvim') ok('Keep nvim leaves the buffer as nvim has it', lines(fx).includes('changed in nvim') && !lines(fx).some(l => /MINE/.test(l)), lines(fx));
       else ok('Use mine replaces the nvim version', await until(() => lines(fx).some(l => /plain words here MINE/.test(l))), lines(fx));
       await b.eval(() => document.activeElement && document.activeElement.blur());
@@ -145,12 +144,12 @@ add('markdown: a conflicting edit shows both versions, and each choice does what
 
 add('markdown: Resolve merges a disk change with unsaved edits', (b, ok) => md(b, ok, async fx => {
   fx.expr(`setline(1, 'top changed in buffer')`); // unsaved edit
-  await sleep(800);
+  await settled(b);
   fx.write('doc.md', fx.disk('doc.md').replace('last line', 'last line changed on disk'));
   ok('the Resolve button appears', await until(() => b.eval(() => !document.querySelector('[data-f="resolve"]').hidden), 9000));
   await b.eval(() => document.querySelector('[data-f="resolve"]').click());
   ok('the dialog says the changes do not overlap', await until(async () => /do not overlap/.test(await dlg(b) || '')), await dlg(b));
-  await dlgButton(b, 'Merge both and save'); await sleep(1500);
+  await dlgButton(b, 'Merge both and save'); await settled(b);
   ok('both changes are in the buffer', lines(fx).includes('top changed in buffer') && lines(fx).includes('last line changed on disk'), lines(fx));
   ok('and saved to disk', await until(() => fx.disk('doc.md').includes('top changed in buffer') && fx.disk('doc.md').includes('last line changed on disk')));
 }, { 'doc.md': 'top\n\nmiddle\n\nlast line\n' }));
@@ -239,7 +238,7 @@ add('html: images by file upload and by URL, shown in the preview', (b, ok) => (
     await until(() => b.eval(() => document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length > 1 || !!document.querySelector('.vw .note button')));
     if (await b.eval(() => !!document.querySelector('.vw .note button'))) await b.eval(() => document.querySelector('.vw .note button').click());
     await until(() => b.eval(() => document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length > 1));
-    await hover(b, await frameRect(b, 'p', 0)); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
+    await hover(b, await frameRect(b, 'p', 0)); await b.eval(() => document.querySelector('#fhnd > button').click());
     await clickText(b, '#fhnd .menu button', 'Insert image below');
     ok('the popover opens', await until(() => b.eval(() => !document.getElementById('ap').hidden)));
     const up = await b.eval(async bytes => {
@@ -263,22 +262,22 @@ add('markdown: Enter in the middle splits a block; Insert below adds quote, code
   await b.eval(() => { const e = document.activeElement, t = e.firstChild, rg = document.createRange(); rg.setStart(t, 5); rg.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(rg); });
   await b.press('Enter');
   ok('Enter in the middle splits the paragraph in two', await until(() => { const l = lines(fx); const i = l.indexOf('plain'); return i >= 0 && l.slice(i + 1).includes('words here'); }), lines(fx));
-  await b.eval(() => document.activeElement && document.activeElement.blur()); await sleep(900);
+  await b.eval(() => document.activeElement && document.activeElement.blur()); await settled(b);
   for (const [kind, marker] of [['quote', /^> /], ['code', /^```/], ['mermaid', /^```mermaid/], ['math', /^\$\$/]]) {
     const before = lines(fx).length;
-    await hover(b, await para(b, 'second paragraph')); await sleep(300);
-    await b.eval(() => document.querySelector('#hnd button').click()); await sleep(150);
+    await hover(b, await para(b, 'second paragraph'));
+    await b.eval(() => document.querySelector('#hnd button').click());
     await b.eval(k => { const x = document.querySelector(`#menu button[data-a="ins:${k}"]`); x.click(); }, kind);
     ok(`Insert below: ${kind}`, await until(() => lines(fx).length > before && lines(fx).some(l => marker.test(l))), lines(fx));
-    await b.eval(() => document.activeElement && document.activeElement.blur()); await b.press('Escape'); await sleep(900);
+    await b.eval(() => document.activeElement && document.activeElement.blur()); await b.press('Escape'); await settled(b);
   }
 }, { 'doc.md': 'plain words here\n\nsecond paragraph\n' }));
 
 add('html: Duplicate and Insert paragraph below from the block menu', (b, ok) => html(b, ok, async fx => {
   const menu = async (sel, nth, label) => {
     await until(async () => { await hover(b, await frameRect(b, sel, nth)); return b.eval(() => !!document.querySelector('#fhnd > button')); }, 4000);
-    await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
-    const found = await clickText(b, '#fhnd .menu button', label); await sleep(700); return found;
+    await b.eval(() => document.querySelector('#fhnd > button').click());
+    const found = await clickText(b, '#fhnd .menu button', label); await settled(b); return found;
   };
   ok('Duplicate is offered', await menu('h1', 0, 'Duplicate'));
   ok('the heading now appears twice', await until(() => fx.lines().filter(l => l === '<h1 class="x">Hello</h1>').length === 2), fx.lines());

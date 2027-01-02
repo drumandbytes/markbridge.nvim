@@ -2,14 +2,14 @@
 import http from 'node:http';
 import { symlinkSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { sleep, MOD } from './driver.mjs';
-import { add as addCase, start, md, until, frameRect, clickEnd, clickText, pageHas, PNG } from './cases.mjs';
+import { add as addCase, start, md, until, settled, frameRect, clickEnd, clickText, pageHas, PNG } from './cases.mjs';
 
 const PNG_BUF = Buffer.from(PNG);
 const dlg = b => b.eval(() => { const d = document.getElementById('dlg'); return d.hidden ? null : d.querySelector('.card').textContent; });
 const current = fx => fx.expr("expand('%:p')").trim();
 const filler = 'filler\n\n'.repeat(40);
 // safaridriver has no preload script, so the tests can't see into the closed shadow root there
-const add = (name, fn) => addCase(name, (b, ok) => (b.name === 'safari' ? undefined : fn(b, ok)));
+const add = (name, fn) => addCase(name, fn, { skip: ['safari'] });
 
 // What the open link question shows, or null.
 const question = b => b.eval(() => { const d = window.mbShade?.querySelector('dialog[open]'); return d && d.querySelector('pre').textContent; });
@@ -24,8 +24,9 @@ const answer = async (b, open, choice) => {
   if (choice) await press(b, `input[value^="${choice}"]`);
   await press(b, open ? '.go' : '.cancel');
 };
-// Cmd/Ctrl+click at a spot; returns the question it raised, '' if none.
-const modAsk = async (b, p) => { await b.modClick(p.x, p.y); return (await until(() => question(b), 1500)) || ''; };
+// Cmd/Ctrl+click at a spot; returns the question it raised, '' if none. `followed` is what happens instead
+// when the link is trusted, so that the wait can end there.
+const modAsk = async (b, p, followed) => { await b.modClick(p.x, p.y); const q = await until(async () => (await question(b)) || (followed && await followed() && 'followed'), 1500); return q && q !== 'followed' ? q : ''; };
 
 // The other side of every link: records what is asked of it. /hang never answers.
 async function sink() {
@@ -127,9 +128,9 @@ add('links: Cmd/Ctrl+click follows after confirming, a plain click still edits',
   const web = '#doc a[href*="/web"]', named = n => `#doc a[href="${n}"]`;
   try {
     const p = await at(b, web);
-    await b.click(p.x, p.y); await b.type('Z'); await sleep(900);
+    await b.click(p.x, p.y); await b.type('Z'); await settled(b);
     ok('a plain click edits the link text and asks nothing', fx.lines().some(l => /\[\w*Z\w*\]\(http:/.test(l)) && !(await question(b)), fx.lines());
-    await b.eval(() => document.activeElement.blur()); await sleep(700);
+    await b.eval(() => document.activeElement.blur()); await settled(b);
 
     const tabs = b.tabs && await b.tabs();
     ok('a web link asks with its full URL', (await follow(web)) === `${s.url}/web?b=1`);
@@ -140,7 +141,7 @@ add('links: Cmd/Ctrl+click follows after confirming, a plain click still edits',
     await b.front();
 
     const js = await at(b, 'a', '#doc .mb-raw iframe');
-    await b.modClick(js.x, js.y); await sleep(300);
+    await b.modClick(js.x, js.y); await until(async () => await dlg(b));
     ok('a javascript: link is refused without a question', (await dlg(b) || '').includes('Only web, mail and local links') && !(await question(b)), await dlg(b));
     await clickText(b, '#dlg .card button', 'OK');
 
@@ -171,30 +172,30 @@ add('links: "do not ask again" for one URL, a site, or everything, and reset', w
     await md(b, ok, async fx => {
       await b.eval(() => localStorage.removeItem('markbridge-links'));
       const link = async n => at(b, `#doc a[href$="${n}"]`);
-      const go = async n => { const p = await link(n); const q = await modAsk(b, p); await sleep(300); await b.front(); return q; };
+      const go = async (n, followed) => { const p = await link(n); const q = await modAsk(b, p, followed); await sleep(300); await b.front(); return q; };
       const hits = n => [...s.hits, ...other.hits].filter(h => h === '/' + n).length;
       const choose = async (n, value) => { await go(n); await answer(b, true, value); await until(() => hits(n)); await b.front(); };
 
       await choose('one', 'web:');
-      ok('"for this URL" opens it without asking', (await go('one')) === '' && await until(() => hits('one') === 2), [s.hits]);
+      ok('"for this URL" opens it without asking', (await go('one', () => hits('one') === 2)) === '' && await until(() => hits('one') === 2), [s.hits]);
       ok('and another URL still asks', (await go('two')) === `${s.url}/two`);
       await answer(b, false);
 
       await choose('two', 'site:');
-      ok('"for every link to this site" covers a new one', (await go('three')) === '' && await until(() => hits('three') === 1), [s.hits]);
+      ok('"for every link to this site" covers a new one', (await go('three', () => hits('three') === 1)) === '' && await until(() => hits('three') === 1), [s.hits]);
       ok('but not another site', (await go('far')) === `${other.url}/far`);
       await answer(b, false, 'all');
       ok('Cancel remembers nothing', (await go('far')) === `${other.url}/far`);
 
       await answer(b, true, 'all'); await until(() => hits('far')); await b.front();
       fx.ex('filetype on');
-      ok('"all" opens a local file without asking too', (await go('next.md')) === '' && await until(() => current(fx).endsWith('/next.md')), current(fx));
+      ok('"all" opens a local file without asking too', (await go('next.md', () => current(fx).endsWith('/next.md'))) === '' && await until(() => current(fx).endsWith('/next.md')), current(fx));
 
       fx.ex('buffer doc.md');
       await until(() => b.eval(() => !!document.querySelector('#doc a[href$="/one"]')));
-      await b.press(`${MOD}+/`); await sleep(200);
+      await b.press(`${MOD}+/`);
       await clickText(b, '#help button', 'Ask again for every link');
-      await b.press('Escape'); await sleep(200);
+      await b.press('Escape');
       ok('after the reset it asks again', (await go('one')) === `${s.url}/one`);
     }, { 'doc.md': `# Links\n\n[one](${s.url}/one) and [two](${s.url}/two) and [three](${s.url}/three) and [far](${other.url}/far) and [file](next.md)\n\nx\n\ny\n\nz\n`, 'next.md': '# Next\n\na\n\nb\n\nc\n\nd\n' });
   } finally { other.stop(); }
@@ -206,12 +207,12 @@ add('links: a trusted folder covers what is really below it, and nothing beside 
   fx.ex('filetype on | set hidden');
   const root = realpathSync(fx.dir);
   const back = async () => { fx.ex(`buffer ${fx.dir}/doc.md`); await until(() => b.eval(() => !!document.querySelector('#doc a[href="a/b/x.md"]'))); };
-  const go = async n => modAsk(b, await at(b, `#doc a[href="${n}"]`));
+  const go = async (n, followed) => modAsk(b, await at(b, `#doc a[href="${n}"]`), followed);
 
   ok('a local file asks with its path', (await go('a/b/x.md')) === `${root}/a/b/x.md`);
   ok('and names the folder it would trust', await b.eval(f => window.mbShade.querySelector('dialog').textContent.includes(f), `${root}/a/b/`));
   await answer(b, true, 'dir:'); await until(() => current(fx) === `${root}/a/b/x.md`); await back();
-  ok('a file below the folder opens without asking', (await go('a/b/sub/y.md')) === '' && await until(() => current(fx) === `${root}/a/b/sub/y.md`), current(fx));
+  ok('a file below the folder opens without asking', (await go('a/b/sub/y.md', () => current(fx) === `${root}/a/b/sub/y.md`)) === '' && await until(() => current(fx) === `${root}/a/b/sub/y.md`), current(fx));
   await back();
   ok('a sibling folder with the same prefix asks', (await go('a/bc/z.md')) === `${root}/a/bc/z.md`);
   await answer(b, false);
@@ -223,7 +224,7 @@ add('links: a trusted folder covers what is really below it, and nothing beside 
 add('links: document CSS cannot hide, restyle or cover the question', withSink((b, ok, s) => md(b, ok, async () => {
   await b.eval(() => localStorage.removeItem('markbridge-links'));
   const pop = await at(b, '#show');
-  await b.click(pop.x, pop.y); await sleep(200); // a popover already in the top layer
+  await b.click(pop.x, pop.y);  // a popover already in the top layer
   const q = await modAsk(b, await at(b, '#doc a[href$="/web"]'));
   ok('it asks', q === `${s.url}/web`, q);
   ok('the hostile style is in the page', await b.eval(() => [...document.querySelectorAll('#doc style')].some(e => e.sheet?.cssRules.length === 3)));
@@ -295,11 +296,11 @@ add('links: every mermaid click link asks, and a plain click opens nothing', wit
 const byBrowser = (b, chromium, firefox) => (b.name === 'firefox' ? firefox : chromium);
 add('links: typing at the edge of a link stays outside it', (b, ok) => md(b, ok, async fx => {
   const line = async n => b.eval(i => { const r = document.querySelectorAll('#doc p')[i].getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, n);
-  await clickEnd(b, await line(0)); await b.type(' more text'); await sleep(900);
+  await clickEnd(b, await line(0)); await b.type(' more text'); await settled(b);
   ok('after a link at the end of a line', fx.lines().includes('see [old](https://a.example/) more text'), fx.lines());
-  await b.eval(() => document.activeElement.blur()); await sleep(700);
+  await b.eval(() => document.activeElement.blur()); await settled(b);
   const r = await line(1);
-  await b.click(r.x + 1, r.y + r.h / 2); await b.type('so '); await sleep(900);
+  await b.click(r.x + 1, r.y + r.h / 2); await b.type('so '); await settled(b);
   ok('before a link at the start of a line', fx.lines().includes(byBrowser(b, 'so [first](https://b.example/) here', '[so first](https://b.example/) here')), fx.lines());
 }, { 'doc.md': '# T\n\nsee [old](https://a.example/)\n\n[first](https://b.example/) here\n\none\n\ntwo\n' }));
 
@@ -307,13 +308,13 @@ add('links: typing after a link in the HTML preview stays outside it', async (b,
   const fx = await start({ 'p.html': '<!DOCTYPE html>\n<html><body>\n<p>see <a href="https://a.example/">old</a></p>\n</body></html>\n' }, 'p.html', 'html', b.name === 'safari' ? ', safari_edit = true' : '');
   try {
     await b.open(fx.url);
-    await clickEnd(b, await frameRect(b, 'p')); await b.type(' more'); await sleep(900);
+    await clickEnd(b, await frameRect(b, 'p')); await b.type(' more'); await settled(b);
     ok('the text lands after the link', /<a href="https:\/\/a\.example\/">old<\/a>( |&nbsp;)more<\/p>/.test(fx.text()), fx.lines());
   } finally { fx.stop(); }
 });
 
 const A = '[old](https://a.example/)', H = '<a href="https://a.example/">old</a>';
-const leave = async b => { await b.eval(() => document.activeElement.blur()); await sleep(700); };
+const leave = async b => { await b.eval(() => document.activeElement.blur()); await settled(b); };
 export const endOf = async (b, sel) => clickEnd(b, await b.eval(s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel));
 // A synthetic paste into whatever has the focus, the preview frame included.
 export const paste = (b, text) => b.eval(t => {
@@ -328,19 +329,19 @@ export const paste = (b, text) => b.eval(t => {
 const writes = async (ok, what, fx, want) => ok(what, await until(() => fx.text().includes(want), 2000), fx.lines());
 
 add('links: a line break next to a link stays outside it', (b, ok) => md(b, ok, async fx => {
-  await endOf(b, '#doc p'); await b.press('Shift+Enter'); await b.type('next'); await sleep(900);
+  await endOf(b, '#doc p'); await b.press('Shift+Enter'); await b.type('next'); await settled(b);
   await writes(ok, 'Shift+Enter in a paragraph', fx, byBrowser(b, `see ${A}  \nnext\n`, 'see [old  \n](https://a.example/)next\n'));
   await leave(b);
-  await endOf(b, '#doc li'); await b.press('Shift+Enter'); await b.type('more'); await sleep(900);
+  await endOf(b, '#doc li'); await b.press('Shift+Enter'); await b.type('more'); await settled(b);
   await writes(ok, 'Shift+Enter in a list item', fx, byBrowser(b, `- item ${A}  \n  more\n`, '- item [old  \n  ](https://a.example/)more\n'));
 }, { 'doc.md': `# T\n\nsee ${A}\n\n- item ${A}\n\none\n\ntwo\n` }));
 
 add('links: pasting next to a link stays outside it', (b, ok) => md(b, ok, async fx => {
-  await endOf(b, '#doc p'); await paste(b, ' pp qq'); await sleep(900);
+  await endOf(b, '#doc p'); await paste(b, ' pp qq'); await settled(b);
   await writes(ok, 'after a link', fx, `see ${A} pp qq\n`);
   await leave(b);
   const r = await b.eval(() => { const q = document.querySelectorAll('#doc p')[1].getBoundingClientRect(); return { x: q.left, y: q.top, h: q.height }; });
-  await b.click(r.x + 1, r.y + r.h / 2); await paste(b, 'pp '); await sleep(900);
+  await b.click(r.x + 1, r.y + r.h / 2); await paste(b, 'pp '); await settled(b);
   await writes(ok, 'before a link', fx, byBrowser(b, `pp ${A} here\n`, '[pp old](https://a.example/) here\n'));
 }, { 'doc.md': `# T\n\nsee ${A}\n\n${A} here\n\none\n\ntwo\n` }));
 
@@ -348,10 +349,10 @@ add('links: Enter and paste next to a link in the HTML preview stay outside it',
   const fx = await start({ 'p.html': `<!DOCTYPE html>\n<html><body>\n<p>see ${H}</p>\n<p>and ${H}</p>\n</body></html>\n` }, 'p.html', 'html', b.name === 'safari' ? ', safari_edit = true' : '');
   try {
     await b.open(fx.url);
-    await clickEnd(b, await frameRect(b, 'p')); await b.press('Enter'); await b.type('next'); await sleep(900);
+    await clickEnd(b, await frameRect(b, 'p')); await b.press('Enter'); await b.type('next'); await settled(b);
     await writes(ok, 'Enter', fx, byBrowser(b, `<p>see ${H}<br>next</p>`, '<p>see <a href="https://a.example/">old<br></a>next</p>'));
     await leave(b);
-    await clickEnd(b, await frameRect(b, 'p', 1)); await paste(b, ' pp qq'); await sleep(900);
+    await clickEnd(b, await frameRect(b, 'p', 1)); await paste(b, ' pp qq'); await settled(b);
     await writes(ok, 'paste', fx, `<p>and ${H} pp qq</p>`);
   } finally { fx.stop(); }
 });
@@ -361,7 +362,7 @@ const retype = async (b, dbl, frame) => {
   const spot = () => (frame ? frameRect(b, 'p') : b.eval(() => { const r = document.querySelector('#doc p').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }));
   if (dbl) {
     const p = await until(() => at(b, `${frame ? '' : '#doc '}p a`, frame));
-    await b.click(p.x, p.y, 2); await sleep(200);
+    await b.click(p.x, p.y, 2);
     if (frame) { // the popover took the focus
       await b.press('Escape');
       await b.eval(() => { const f = document.querySelector('#file iframe'); f.focus(); f.contentDocument.querySelector('p').focus(); });
@@ -372,7 +373,7 @@ const retype = async (b, dbl, frame) => {
     for (let i = 0; i < 4; i++) await b.press('ArrowLeft');
     for (let i = 0; i < 3; i++) await b.press('Backspace');
   }
-  await b.type('new'); await sleep(900);
+  await b.type('new'); await settled(b);
 };
 
 // A double click takes the following space on macOS only.
@@ -396,7 +397,7 @@ for (const [how, dbl] of [['Backspace', false], ['a double click and Backspace',
 
 add('links: typing over a double-clicked link at the start of a line drops the link', (b, ok) => md(b, ok, async fx => {
   const p = await at(b, '#doc p a');
-  await b.click(p.x, p.y, 2); await sleep(200); await b.type('new'); await sleep(900);
+  await b.click(p.x, p.y, 2); await sleep(200); await b.type('new'); await settled(b);
   await writes(ok, 'as on main', fx, '\nnew now\n');
 }, { 'doc.md': `# T\n\n${A} now\n\none\n\ntwo\n` }));
 
@@ -404,7 +405,7 @@ add('links: typing over a selection that starts in a link and ends after it', (b
   await clickEnd(b, await b.eval(() => { const r = document.querySelector('#doc p').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }));
   for (let i = 0; i < 6; i++) await b.press('ArrowLeft');
   await b.press('Shift+End'); // "ld now"
-  await b.type('new'); await sleep(900);
+  await b.type('new'); await settled(b);
   await writes(ok, 'the new text is outside the link', fx, 'see [o](https://a.example/)new\n');
 }, { 'doc.md': `# T\n\nsee ${A} now\n\none\n\ntwo\n` }));
 
@@ -434,19 +435,19 @@ add('links: typing between an image and text in one link stays between them', (b
   await until(() => b.eval(() => document.querySelector('#doc img').complete));
   await clickEnd(b, await b.eval(() => { const r = document.querySelector('#doc p').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }));
   for (let i = 0; i < 4; i++) await b.press('ArrowLeft');
-  await b.type('my'); await sleep(900);
+  await b.type('my'); await settled(b);
   await writes(ok, 'between the two', fx, '[![i](p.png)myDocs](https://a.example/)\n');
 }, { 'doc.md': '# T\n\n[![i](p.png)Docs](https://a.example/)\n\none\n\ntwo\n', 'p.png': PNG_BUF }));
 
 add('links: typing after a linked image lands after it', (b, ok) => md(b, ok, async fx => {
   await until(() => b.eval(() => document.querySelector('#doc img').complete));
-  await endOf(b, '#doc p'); await b.type(' more'); await sleep(900);
+  await endOf(b, '#doc p'); await b.type(' more'); await settled(b);
   await writes(ok, 'after the badge', fx, byBrowser(b, '[![b](p.png)](https://a.example/) more\n', '[![b](p.png) more](https://a.example/)\n'));
 }, { 'doc.md': '# T\n\n[![b](p.png)](https://a.example/)\n\none\n\ntwo\n\nthree\n', 'p.png': PNG_BUF }));
 
 add('links: typing after making a paragraph that ends in a link a heading', (b, ok) => md(b, ok, async fx => {
-  await endOf(b, '#doc p'); await b.press(`${MOD}+Alt+2`); await sleep(900);
-  await b.type(' more'); await sleep(900);
+  await endOf(b, '#doc p'); await b.press(`${MOD}+Alt+2`); await settled(b);
+  await b.type(' more'); await settled(b);
   await writes(ok, 'after the link', fx, `## see ${A} more\n`);
 }, { 'doc.md': `# T\n\nsee ${A}\n\none\n\ntwo\n\nthree\n` }));
 
@@ -683,14 +684,14 @@ add('links: repeated headings, top, unknown anchors and a late refusal', (b, ok)
   await follow('#');
   ok('an empty # goes to the top', await until(() => b.eval(() => scrollY === 0)), await b.eval(() => scrollY));
   await follow('#nowhere');
-  await sleep(800);
-  ok('an unknown anchor says so', (await b.eval(() => document.getElementById('bar').textContent)).includes('no heading or id #nowhere'));
+  const bar = text => until(() => b.eval(t => document.getElementById('bar').textContent.includes(t), text));
+  ok('an unknown anchor says so', await bar('no heading or id #nowhere'));
   await b.eval(() => { const real = window.fetch; window.fetch = (u, o) => (u === '/follow' ? new Promise(r => setTimeout(() => r(new Response('{"error":"late refusal"}', { status: 403 })), 600)) : real(u, o)); });
   await follow('doc.md');
   await b.eval(() => { document.querySelector('#dlg .card').textContent = 'keep me'; document.getElementById('dlg').hidden = false; });
-  await sleep(1200);
+  const refused = await bar('late refusal');
   ok('a refusal does not replace an open dialog', (await dlg(b)) === 'keep me', await dlg(b));
-  ok('and shows in the bar', (await b.eval(() => document.getElementById('bar').textContent)).includes('late refusal'));
+  ok('and shows in the bar', refused);
   await b.eval(() => { document.getElementById('dlg').hidden = true; });
   await follow(encodeURI('#हिन्दी'));
   ok('a heading with combining marks is found', await until(async () => { const t = await b.eval(() => document.querySelectorAll('#doc h2')[2].getBoundingClientRect().top); return t >= 44 && t < 200; }));
@@ -716,7 +717,7 @@ add('links: text typed just before a follow lands in the file it was typed in', 
   await clickEnd(b, r); await b.type('ZZZ');
   if (await modAsk(b, p)) await answer(b, true);
   ok('the link is followed', await until(() => current(fx).endsWith('/next.md')), current(fx));
-  await sleep(900);
+  await settled(b);
   ok('the typed text is in the first file', fx.expr("join(getbufline('doc.md', 1, '$'))").includes('ZZZ'), fx.expr("join(getbufline('doc.md', 1, '$'))"));
   ok('and not in the followed one', !fx.text().includes('ZZZ'), fx.lines());
 }, { 'doc.md': 'start [next](next.md) end\n\na\n\nb\n\nc\n', 'next.md': 'start [next](next.md) end\n\na\n\nb\n\nc\n' }));
