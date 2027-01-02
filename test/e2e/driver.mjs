@@ -4,7 +4,7 @@
 //   move/click(x, y)   viewport coordinates; click takes a count (2 = double click)
 //   drag(x1, y1, x2, y2)   press, move in steps, release
 //   type(text), press('Control+End')
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -34,13 +34,19 @@ export const available = {
   safari: () => (MAC && existsSync('/usr/bin/safaridriver') ? '/usr/bin/safaridriver' : undefined),
 };
 
-async function puppeteerDriver(name) {
+// One browser serves many cases: each session() is a private context with its own storage, cache and tabs.
+async function puppeteerBrowser(name) {
   const puppeteer = (await import('puppeteer-core')).default;
   const exe = available[name]();
   const browser = await puppeteer.launch(name === 'firefox'
     ? { browser: 'firefox', executablePath: exe, headless: true, extraPrefsFirefox: { 'dom.disable_open_during_load': true } }
     : { executablePath: exe, headless: true, args: ['--no-sandbox'], ignoreDefaultArgs: ['--disable-popup-blocking'] });
-  const page = await browser.newPage();
+  return { session: () => puppeteerSession(name, browser), alive: () => browser.connected, close: () => browser.close() };
+}
+
+async function puppeteerSession(name, browser) {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
   await page.setViewport({ width: 1300, height: 800 });
   const logs = [];
   page.on('console', m => logs.push(m.text()));
@@ -58,6 +64,7 @@ async function puppeteerDriver(name) {
   };
   return {
     name, logs, consoleLogs: true,
+    sibling: () => puppeteerSession(name, browser),
     open: u => page.goto(u),
     block: async part => { await page.setRequestInterception(true); page.on('request', r => (r.url().includes(part) ? r.abort() : r.continue())); },
     reload: () => page.reload(),
@@ -71,19 +78,29 @@ async function puppeteerDriver(name) {
     midClick: (x, y) => page.mouse.click(x, y, { button: 'middle' }),
     wheel: async (x, y, deltaY) => { await page.mouse.move(x, y); await page.mouse.wheel({ deltaY }); },
     front: () => page.bringToFront(), // a followed link opened a tab over this one
-    tabs: async () => (await browser.pages()).length,
+    tabs: async () => (await context.pages()).length,
     shot: path => page.screenshot({ path }),
-    close: () => browser.close(),
+    close: () => context.close(),
   };
 }
 
 const WD_KEYS = { Enter: '', End: '', Home: '', Escape: '', Tab: '', Backspace: '', Control: '', Meta: '', Shift: '', Alt: '', ArrowUp: '', ArrowDown: '' };
 
-async function safariDriver() {
+// A locked screen gives Safari's window no focus: typing and saving then fail all over the place.
+export const screenLocked = () => MAC && /CGSSessionScreenIsLocked<\/key>\s*<true/.test(execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a'], { encoding: 'utf8' }));
+
+async function safariBrowser() {
+  if (screenLocked()) throw new Error('the screen is locked, and Safari cannot be driven then: unlock it and run again');
   const port = 4400 + Math.floor(Math.random() * 400);
   const drv = spawn('/usr/bin/safaridriver', ['-p', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(base + '/status')).ok) break; } catch {} await sleep(250); }
+  let up = false;
+  for (let i = 0; i < 400 && !up; i++) { try { up = (await fetch(base + '/status')).ok; } catch {} if (!up) await sleep(25); }
+  if (!up) { drv.kill(); throw new Error('safaridriver did not start'); }
+  return { session: () => safariSession(base), alive: () => drv.exitCode === null, close: () => drv.kill() };
+}
+
+async function safariSession(base) {
   const req = async (method, path, body) => {
     const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = await r.json();
@@ -93,7 +110,7 @@ async function safariDriver() {
   let sid;
   try {
     sid = (await req('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } })).sessionId;
-  } catch (e) { drv.kill(); throw new Error('Safari did not start an automation session. Run `sudo safaridriver --enable`, and in Safari turn on Develop > Allow Remote Automation. (' + e.message + ')'); }
+  } catch (e) { throw new Error('Safari did not start an automation session. Run `sudo safaridriver --enable`, and in Safari turn on Develop > Allow Remote Automation. (' + e.message + ')'); }
   const s = (m, p, b) => req(m, `/session/${sid}${p}`, b);
   await s('POST', '/window/rect', { width: 1300, height: 900 }).catch(() => {});
   const actions = (id, type, list) => s('POST', '/actions', { actions: [{ type, id, ...(type === 'pointer' ? { parameters: { pointerType: 'mouse' } } : {}), actions: list }] });
@@ -140,9 +157,9 @@ async function safariDriver() {
       await key('keyUp');
     },
     shot: async path => writeFileSync(path, Buffer.from(await s('GET', '/screenshot'), 'base64')),
-    close: async () => { try { await s('DELETE', ''); } catch {} drv.kill(); },
+    close: async () => { try { await s('DELETE', ''); } catch {} },
   };
 }
 
-export const launch = name => (name === 'safari' ? safariDriver() : puppeteerDriver(name));
+export const launch = name => (name === 'safari' ? safariBrowser() : puppeteerBrowser(name));
 export { sleep };

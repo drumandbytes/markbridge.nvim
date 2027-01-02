@@ -69,6 +69,30 @@ export const SLOW = Number(process.env.E2E_SLOW) || 1;
 export const until = async (fn, ms = 5000) => { ms *= SLOW; const t = Date.now(); for (;;) { try { const v = await fn(); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(80); } };
 
 // ---- helpers over the driver -------------------------------------------------------------------
+// Resolves once a poll that starts from now on finds nothing new. The page polls only when no edit is typed,
+// queued or in flight, so by then all of them reached nvim and the page is drawn from its latest buffer.
+export const settled = async (b, ms = 5000) => {
+  const done = await b.eval(async limit => {
+    if (!window.mbPolls) {
+      const real = window.fetch;
+      window.mbPolls = new Set();
+      window.fetch = (u, o) => {
+        const asked = real(u, o);
+        if (String(u).startsWith('/state?tick=')) {
+          const waiting = [...window.mbPolls];
+          asked.then(r => r.clone().json()).then(j => { if (j.same) for (const w of waiting) { window.mbPolls.delete(w); w(); } }, () => {});
+        }
+        return asked;
+      };
+    }
+    return new Promise(res => {
+      const w = () => res(true);
+      window.mbPolls.add(w);
+      setTimeout(() => { window.mbPolls.delete(w); res(false); }, limit);
+    });
+  }, ms * SLOW);
+  if (!done) throw new Error(`the page did not settle within ${ms * SLOW}ms`);
+};
 export const rect = (b, sel) => b.eval(s => { const e = document.querySelector(s); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel);
 // The frame reloads after an edit; retry until the element exists in the new document.
 export const frameRect = async (b, sel, nth = 0) => {
@@ -84,7 +108,7 @@ export const frameRect = async (b, sel, nth = 0) => {
 };
 export const clickEnd = async (b, r) => { await b.click(r.x + r.w - 4, r.y + r.h / 2); await b.press('End'); };
 export const toEnd = b => b.eval(() => { const t = document.querySelector('#file textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
-export const hover = async (b, r) => { await b.move(r.x + r.w / 2 - 3, r.y + r.h / 2 - 3); await b.move(r.x + r.w / 2, r.y + r.h / 2); await sleep(150); };
+export const hover = async (b, r) => { await b.move(r.x + r.w / 2 - 3, r.y + r.h / 2 - 3); await b.move(r.x + r.w / 2, r.y + r.h / 2);  };
 export const clickText = (b, sel, text) => b.eval((s, t) => { const e = [...document.querySelectorAll(s)].find(x => x.textContent.includes(t)); if (!e) return false; e.click(); return true; }, sel, text);
 export const pageHas = (b, text) => b.eval(t => document.body.innerText.includes(t) || (document.querySelector('#file iframe') && document.querySelector('#file iframe').contentDocument.body.innerText.includes(t)), text);
 const inFrame = (b, fn) => b.eval(fn); // fn carries its own iframe lookup (page functions can't close over the runner)
@@ -100,7 +124,7 @@ export const add = (name, fn, opts = {}) => cases.push({ name, fn, ...opts });
 
 export async function md(b, ok, fn, files = { 'doc.md': MD }) {
   const fx = await start(files, 'doc.md', 'markdown');
-  try { await b.open(fx.url); await until(() => b.eval(() => document.querySelectorAll('#doc [data-k]').length > 3)); await fn(fx); } finally { fx.stop(); }
+  try { await b.open(fx.url); await until(() => b.eval(() => !!document.querySelector('#doc [data-s]'))); await fn(fx); } finally { fx.stop(); }
 }
 
 add('markdown: renders every construct and marks the editable blocks', (b, ok) => md(b, ok, async fx => {
@@ -130,11 +154,10 @@ add('markdown: type in a paragraph, heading, list item, table cell', (b, ok) => 
 
 add('markdown: Tab nests a list item, the checkbox toggles', (b, ok) => md(b, ok, async fx => {
   await clickText(b, 'li[data-k="li"]', 'item b');
-  await sleep(300);
   const r = await b.eval(() => { const e = [...document.querySelectorAll('li[data-k="li"]')].find(x => x.textContent.includes('item b')).getBoundingClientRect(); return { x: e.left, y: e.top, w: e.width, h: e.height }; });
   await clickEnd(b, r); await b.press('Tab');
   ok('Tab indents under the previous item', await until(() => fx.lines().includes('  - item b')), fx.lines());
-  await sleep(700); // the list is redrawn after the Tab
+  await settled(b); // the list is redrawn after the Tab
   const c = await rect(b, 'input[type="checkbox"]'); await b.click(c.x + c.w / 2, c.y + c.h / 2);
   ok('checkbox toggles [ ] to [x]', await until(() => fx.lines().includes('- [x] todo')), fx.lines());
 }));
@@ -148,7 +171,6 @@ add('markdown: code, HTML block, setext heading and reference paragraph', (b, ok
   await until(() => b.eval(() => !document.querySelector('textarea.mb-raw-edit')));
 
   await until(() => b.eval(() => { const f = document.querySelector('[data-raw="html"] iframe'); return f && f.contentDocument && f.contentDocument.readyState === 'complete' && f.contentDocument.body && f.contentDocument.body.textContent.includes('boxed'); }));
-  await sleep(300); // the click handler is attached on the frame's load event
   r = await rect(b, '[data-raw="html"]'); await b.click(r.x + 5, r.y + r.h / 2);
   ok('clicking an HTML block opens its source', await until(() => b.eval(() => !!document.querySelector('textarea.mb-raw-edit'))));
   await b.eval(() => { const t = document.querySelector('textarea.mb-raw-edit'); t.value = '<div align="center"><i>edited</i></div>'; t.dispatchEvent(new Event('input')); });
@@ -173,9 +195,9 @@ add('markdown: frontmatter, block menu, undo, save', (b, ok) => md(b, ok, async 
   await b.eval(() => document.querySelector('[data-f="undo"]').click());
   ok('page undo is nvim undo', await until(() => !fx.text().includes('emph*. Z')), fx.lines());
   await b.eval(() => document.activeElement && document.activeElement.blur());
-  await until(() => b.eval(() => document.querySelector('p[data-k="p"]').textContent.endsWith('emph.'))); await sleep(900); // the page redraws after an undo; let it
+  await until(() => b.eval(() => document.querySelector('p[data-k="p"]').textContent.endsWith('emph.'))); await settled(b); // the page redraws after an undo; let it
   const r = await rect(b, 'p[data-k="p"]'); await hover(b, r);
-  await b.eval(() => document.querySelector('#hnd button').click()); await sleep(150);
+  await b.eval(() => document.querySelector('#hnd button').click());
   ok('block menu opens', await b.eval(() => !document.querySelector('#menu').hidden));
   await clickText(b, '#menu button', 'Delete');
   ok('Delete removes the block', await until(() => !fx.text().includes('Para one')), fx.lines());
@@ -204,6 +226,19 @@ add('markdown: nvim edits, file changes on disk, theme, help, reload', (b, ok) =
   await b.reload();
   ok('the page works after a reload', await until(() => b.eval(() => document.querySelectorAll('#doc [data-k]').length > 3)));
 }));
+
+add('harness: a browser session starts with no storage left by another', async (b, ok) => {
+  const fx = await start({ 'doc.md': 'x\n' }, 'doc.md', 'markdown');
+  let other;
+  try {
+    await b.open(fx.url);
+    await b.eval(() => { localStorage.setItem('mb-leak', '1'); sessionStorage.setItem('mb-leak', '1'); document.cookie = 'mbleak=1; max-age=600'; });
+    other = await b.sibling();
+    await other.open(fx.url);
+    const left = await other.eval(() => [localStorage.getItem('mb-leak'), sessionStorage.getItem('mb-leak'), document.cookie.includes('mbleak')]);
+    ok('nothing carries over', JSON.stringify(left) === '[null,null,false]', left);
+  } finally { await other?.close(); fx.stop(); }
+}, { skip: ['safari'] }); // safaridriver allows one session at a time, and each is its own
 
 // ---- security ------------------------------------------------------------------------------------
 export const get = (fx, path, headers = {}) => new Promise((res, rej) => {
@@ -242,7 +277,7 @@ export async function html(b, ok, fn, config) {
     await b.open(fx.url);
     await until(() => b.eval(() => { const f = document.querySelector('#file iframe'); return f && f.contentDocument && f.contentDocument.querySelectorAll('[data-mb]').length > 2; }));
     await until(() => b.eval(() => document.querySelectorAll('button.ptab').length >= 5)); // stylesheets open asynchronously
-    await sleep(600); // and the first poll records their versions
+    await settled(b); // and the first poll records their versions
     await fn(fx);
   } finally { fx.stop(); }
 }
@@ -272,7 +307,7 @@ add('html: edit text in the preview', (b, ok) => html(b, ok, async fx => {
   ok('every other line is byte for byte unchanged', fx.lines().includes('<h1 class="x">Hello</h1>') && fx.lines().includes('<div><p>deep</p>mixed block</div>') && fx.lines().includes('  <li>one</li>'));
   await b.press('Enter'); await b.type('after');
   ok('Enter is a <br>, not a <div>', await until(() => /NEW &amp; &lt;ok&gt;<br>after<\/p>/.test(fx.text())), fx.lines());
-  await sleep(800); // let the edit above settle: it moves nvim's cursor to its own line
+  await settled(b); // let the edit above settle: it moves nvim's cursor to its own line
   await b.click(...(await (async () => { const r = await frameRect(b, 'h1'); return [r.x + 5, r.y + r.h / 2]; })()));
   ok('clicking an element moves the nvim cursor to its line', await until(() => Number(fx.expr("line('.')")) === fx.lines().findIndex(l => l.startsWith('<h1')) + 1), { cursor: fx.expr("line('.')"), h1: fx.lines().findIndex(l => l.startsWith('<h1')) + 1 });
 }));
@@ -304,8 +339,8 @@ add('html: block menu - list item, table column, move, delete', (b, ok) => html(
   const menu = async (sel, nth, label) => {
     const fr = await frameRect(b, sel, nth);
     // a table's centre sits in a cell: its corner is the table itself
-    await hover(b, sel === 'table' ? { ...fr, w: 2, h: 2 } : fr); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
-    const found = await clickText(b, '#fhnd .menu button', label); await sleep(600);
+    await hover(b, sel === 'table' ? { ...fr, w: 2, h: 2 } : fr); await b.eval(() => document.querySelector('#fhnd > button').click());
+    const found = await clickText(b, '#fhnd .menu button', label); await settled(b);
     return found;
   };
   ok('Add list item below', await menu('li', 0, 'Add list item below'));
@@ -327,7 +362,7 @@ add('html: edit link and image attributes, insert an image', (b, ok) => html(b, 
   ok('href is set with & escaped, an emptied title is removed, other markup stays',
     await until(() => hline(fx, /the link/) === '<p>See <a href="https://new.example/x?a=1&amp;b=2">the link</a> now.</p>'), hline(fx, /the link/));
   await until(() => b.eval(() => !!document.querySelector('#file iframe')?.contentDocument?.querySelector('h1'))); // the frame reloads after an edit
-  await hover(b, await frameRect(b, 'h1')); await b.eval(() => document.querySelector('#fhnd > button').click()); await sleep(150);
+  await hover(b, await frameRect(b, 'h1')); await b.eval(() => document.querySelector('#fhnd > button').click());
   await clickText(b, '#fhnd .menu button', 'Insert image below');
   await until(() => b.eval(() => !document.getElementById('ap').hidden));
   await b.eval(() => { const i = document.querySelectorAll('#ap input:not([type="file"])'); i[0].value = 'https://example.com/pic.png'; i[1].value = 'A "picture"'; });
@@ -368,6 +403,15 @@ const contrast = (a, c) => {
   const [x, y] = [lum(a), lum(c)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05);
 };
 
+// Clicks the theme button until the page is in `mode`; a click that changes the colours waits for every diagram to be drawn anew.
+const setTheme = async (b, mode) => {
+  const theme = () => b.eval(() => document.documentElement.dataset.theme);
+  for (let i = 0, was = await theme(); i < 3 && was !== mode; i++, was = await theme()) {
+    await b.eval(() => { for (const e of document.querySelectorAll('.language-mermaid svg')) e.dataset.old = '1'; document.querySelector('[data-f="theme"]').click(); });
+    if (await theme() !== was) await until(() => b.eval(() => !document.querySelector('.language-mermaid svg[data-old]') && [...document.querySelectorAll('.language-mermaid')].every(e => e.querySelector('svg'))));
+  }
+};
+
 add('markdown: $$math$$ in diagram labels is typeset and readable in both themes', (b, ok) => md(b, ok, async () => {
   const read = () => b.eval(() => {
     const svg = document.querySelector('.language-mermaid svg'); const node = svg && svg.querySelector('.node [role="math"] path'); const edge = svg && svg.querySelector('.edgeLabel [role="math"] path');
@@ -377,7 +421,7 @@ add('markdown: $$math$$ in diagram labels is typeset and readable in both themes
   });
   ok('the TeX in a node and on an edge is drawn as math', await until(read, 15000), await b.eval(() => document.querySelector('.language-mermaid').textContent));
   for (const mode of ['light', 'dark']) {
-    for (let i = 0; i < 3 && await b.eval(() => document.documentElement.dataset.theme) !== mode; i++) { await b.eval(() => document.querySelector('[data-f="theme"]').click()); await sleep(1500); }
+    await setTheme(b, mode);
     const m = await until(read);
     if (!m) { ok(`${mode}: math rendered`, false); continue; }
     ok(`${mode}: no raw TeX left`, !m.text.includes('$$') && m.w > 0, m);
@@ -387,9 +431,9 @@ add('markdown: $$math$$ in diagram labels is typeset and readable in both themes
 }, { 'doc.md': '# D\n\n```mermaid\nflowchart TD\n  A["$$x^2$$"] -->|"$$y_1$$"| B["plain"]\n```\n\nafter\n' }));
 
 add('markdown: mermaid stays readable but not glaring in both themes', (b, ok) => md(b, ok, async () => {
-  await sleep(1500);
+  await until(() => b.eval(() => !!document.querySelector('.language-mermaid svg')), 15000);
   for (const mode of ['light', 'dark']) {
-    for (let i = 0; i < 3 && await b.eval(() => document.documentElement.dataset.theme) !== mode; i++) { await b.eval(() => document.querySelector('[data-f="theme"]').click()); await sleep(1500); }
+    await setTheme(b, mode);
     const m = await b.eval(() => {
       const svg = document.querySelector('.language-mermaid svg'); if (!svg) return null;
       let bg = 'rgb(255,255,255)'; for (let e = svg; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c !== 'rgba(0, 0, 0, 0)') { bg = c; break; } }
@@ -485,7 +529,6 @@ const hostile = [
 ];
 add('markdown: a diagram cannot turn HTML labels on', (b, ok) => md(b, ok, async () => {
   ok('the hostile diagrams are drawn', await drawn(b, hostile.length), await b.eval(() => document.querySelectorAll('#doc .language-mermaid svg').length));
-  await sleep(1000);
   const r = await b.eval(() => ({ html: document.querySelectorAll('.language-mermaid foreignObject, .language-mermaid img, .language-mermaid b').length, pwned: !!window.pwned }));
   ok('no HTML element comes out of a label', r.html === 0 && !r.pwned, r);
 }, diagrams(...hostile)));
@@ -508,16 +551,16 @@ export const panes = b => b.eval(() => [...document.querySelectorAll('#file .pan
 export const tabAt = (b, text) => b.eval(t => { const e = [...document.querySelectorAll('.ptab')].find(x => x.textContent.includes(t)); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, text);
 
 add('html layout: split, stack, drag tabs between panes, resize, hide, remember', (b, ok) => html(b, ok, async fx => {
-  await b.eval(() => localStorage.clear()); await b.reload(); await sleep(1500);
+  await b.eval(() => localStorage.clear()); await b.reload(); await settled(b);
   await until(() => b.eval(() => document.querySelectorAll('button.ptab').length >= 5));
   let p = await panes(b);
   ok('default: preview left, source and stylesheets right', p.length === 2 && p[0].tabs.join() === 'Preview' && p[1].tabs.length === 4 && p[0].x < p[1].x, p);
-  await b.eval(() => document.querySelector('[data-f="lcol"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lcol"]').click());
   p = await panes(b);
   ok('the stacked button puts the preview above the source', p.length === 2 && p[0].y < p[1].y && Math.abs(p[0].x - p[1].x) < 2, p);
-  await b.eval(() => document.querySelector('[data-f="lrow"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lrow"]').click());
   const t = await tabAt(b, 'a.css'); p = await panes(b);
-  await b.drag(t.x, t.y, p[0].x + p[0].w / 2, p[0].y + p[0].h - 20); await sleep(500);
+  await b.drag(t.x, t.y, p[0].x + p[0].w / 2, p[0].y + p[0].h - 20);
   p = await panes(b);
   ok('dropping a tab on a pane edge splits it', p.length === 3 && p.some(q => q.tabs.join() === 'a.css'), p);
   const css = p.find(q => q.tabs.join() === 'a.css'), pv = p.find(q => q.tabs.join() === 'Preview');
@@ -525,30 +568,30 @@ add('html layout: split, stack, drag tabs between panes, resize, hide, remember'
   ok('the moved tab shows its file in its own pane', await b.eval(() => [...document.querySelectorAll('#file textarea')].some(t => t.value.startsWith('@import'))));
   p = await panes(b);
   const right = p.find(q => q.tabs.length > 2), last = await tabAt(b, right.tabs[right.tabs.length - 1]), first = await tabAt(b, right.tabs[0]);
-  await b.drag(last.x, last.y, first.x - 20, first.y); await sleep(400);
+  await b.drag(last.x, last.y, first.x - 20, first.y);
   const after = (await panes(b)).find(q => q.tabs.length === right.tabs.length);
   ok('dragging a tab before the first reorders the strip', after.tabs[0] === right.tabs[right.tabs.length - 1], [right.tabs, after.tabs]);
   const before = (await panes(b)).find(q => q.tabs.join() === 'Preview').w;
   const dv = await b.eval(() => { const d = document.querySelector('.lsplit.row > .ldiv'); const r = d.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-  await b.drag(dv.x, dv.y, dv.x + 150, dv.y); await sleep(300);
+  await b.drag(dv.x, dv.y, dv.x + 150, dv.y);
   const wider = (await panes(b)).find(q => q.tabs.join() === 'Preview').w;
   ok('dragging a divider resizes the panes', wider > before + 100, [before, wider]);
   // drop the lone stylesheet tab back among the others: the empty pane goes away
   const c2 = await tabAt(b, 'a.css'), dest = (await panes(b)).find(q => q.tabs.length > 2);
-  await b.drag(c2.x, c2.y, dest.x + dest.w / 2, dest.y + 12); await sleep(500);
+  await b.drag(c2.x, c2.y, dest.x + dest.w / 2, dest.y + 12);
   p = await panes(b);
   ok('an emptied pane is removed', p.length === 2, p);
-  await b.eval(() => document.querySelector('[data-f="lcol"]').click()); await sleep(300);
-  await b.reload(); await sleep(1800); await until(() => b.eval(() => document.querySelectorAll('button.ptab').length >= 5));
+  await b.eval(() => document.querySelector('[data-f="lcol"]').click());
+  await b.reload(); await settled(b); await until(() => b.eval(() => document.querySelectorAll('button.ptab').length >= 5));
   p = await panes(b);
   ok('the layout is remembered after a reload', p.length === 2 && p[0].y < p[1].y, p);
-  await b.eval(() => document.querySelector('[data-f="lhide"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lhide"]').click());
   p = await panes(b);
   ok('hiding leaves only the preview, full width', p.length === 1 && p[0].tabs.join() === 'Preview' && p[0].w > 900, p);
   ok('and the preview still works while hidden', await b.eval(() => document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length > 2));
-  await b.eval(() => document.querySelector('[data-f="lhide"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lhide"]').click());
   ok('showing it again restores the panes', (await panes(b)).length === 2);
-  await b.eval(() => document.querySelector('[data-f="lreset"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lreset"]').click());
   p = await panes(b);
   ok('reset restores the default side-by-side layout', p.length === 2 && p[0].x < p[1].x && p[1].tabs.length === 4, p);
   ok('nothing was lost on the way: the buffer is untouched', fx.lines().some(l => l.includes('<h1 class="x">Hello</h1>')));
@@ -557,7 +600,7 @@ add('html layout: split, stack, drag tabs between panes, resize, hide, remember'
 add('markdown: source panel beside or under the page, hidden by default', (b, ok) => md(b, ok, async fx => {
   await b.eval(() => localStorage.clear());
   ok('hidden by default', await b.eval(() => document.getElementById('msrc').hidden));
-  await b.eval(() => document.querySelector('[data-f="lrow"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lrow"]').click());
   const ta = () => b.eval(() => { const t = document.querySelector('#msrc textarea'); const r = t.getBoundingClientRect(); return { v: t.value, x: r.left, y: r.top, w: r.width, h: r.height }; });
   let t = await ta();
   ok('beside the page it shows the buffer', t.v === fx.text() && t.x > 500 && t.h > 300, { x: t.x, h: t.h });
@@ -568,12 +611,12 @@ add('markdown: source panel beside or under the page, hidden by default', (b, ok
   ok('and the page shows it', await until(() => b.eval(() => document.getElementById('doc').textContent.includes('Typed in the source.'))));
   fx.ex('call setline(1, "---") | call append(line("$"), "from nvim")');
   ok('an nvim edit shows in the source', await until(() => b.eval(() => document.querySelector('#msrc textarea').value.includes('from nvim'))));
-  await b.eval(() => document.querySelector('[data-f="lcol"]').click()); await sleep(400);
+  await b.eval(() => document.querySelector('[data-f="lcol"]').click());
   t = await ta();
   ok('under the page it spans the width at the bottom', t.x < 5 && t.w > 1000 && t.y > 300, t);
-  await b.reload(); await sleep(1800); await until(() => b.eval(() => document.querySelectorAll('#doc [data-k]').length > 3));
+  await b.reload(); await settled(b); await until(() => b.eval(() => document.querySelectorAll('#doc [data-k]').length > 3));
   ok('the choice is remembered after a reload', await b.eval(() => !document.getElementById('msrc').hidden && document.getElementById('msrc').dataset.dock === 'bottom'));
-  await b.eval(() => document.querySelector('[data-f="lhide"]').click()); await sleep(300);
+  await b.eval(() => document.querySelector('[data-f="lhide"]').click());
   ok('hiding gives the page its room back', await b.eval(() => document.getElementById('msrc').hidden && getComputedStyle(document.body).paddingBottom === '0px'));
 }));
 
@@ -607,14 +650,14 @@ add('html: Safari without safari_edit shows the page read-only and says why', (b
 add('html: the Safari editing switch in the toolbar (off by default, remembered)', (b, ok) => html(b, ok, async fx => {
   const st = () => b.eval(() => ({ btnHidden: document.querySelector('[data-f="sedit"]').hidden, editable: document.querySelector('#file iframe').contentDocument.querySelectorAll('[contenteditable="true"]').length }));
   if (b.name !== 'safari') return ok('the switch is hidden outside Safari', (await st()).btnHidden);
-  await b.eval(() => localStorage.removeItem('markbridge-safari-edit')); await b.reload(); await sleep(2500);
+  await b.eval(() => localStorage.removeItem('markbridge-safari-edit')); await b.reload(); await settled(b);
   let r = await st();
   ok('off by default: the button is shown, nothing is editable', !r.btnHidden && r.editable === 0, r);
   await b.eval(() => document.querySelector('[data-f="sedit"]').click());
   ok('the button turns editing on', await until(async () => (await st()).editable > 2));
   await clickEnd(b, await frameRect(b, 'p', 0)); await b.type(' SWITCH');
   ok('and typing reaches nvim', await until(() => /here\. SWITCH<\/p>/.test(fx.text())), fx.lines());
-  await b.reload(); await sleep(2500);
+  await b.reload(); await settled(b);
   ok('the choice is remembered after a reload', (await st()).editable > 2);
   await b.eval(() => document.querySelector('[data-f="sedit"]').click());
   ok('the button turns it off again', await until(async () => (await st()).editable === 0));
