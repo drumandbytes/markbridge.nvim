@@ -33,6 +33,11 @@ Each run ends with the 15 slowest cases. Chromium and Firefox start one browser 
   Keep the screen unlocked and leave the window alone: with no keyboard focus, typing and saving
   fail. A run with a locked screen stops and says so. A run also warns when Safari loses `localStorage`
   between script calls; its failures are then not to be trusted.
+  If the first session of a run fails because safaridriver timed out while connecting to Safari,
+  the run starts one new driver and tries once more, and prints a `::warning::` line. Test cases
+  are never retried. With `CI` set, safaridriver runs with `--diagnose`, and a failed `e2e-safari`
+  job uploads `~/Library/Logs/com.apple.WebDriver/` as `safaridriver-logs-<part>`. `npm test`
+  checks this start-up against a stand-in driver named by `SAFARIDRIVER`, without opening Safari.
 - `E2E_DEBUG=1` shows Neovim's output.
   `--shots DIR` saves a screenshot per case.
 
