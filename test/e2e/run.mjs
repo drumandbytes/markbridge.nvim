@@ -28,12 +28,13 @@ async function worker(name, queue, tally) {
   let browser;
   try {
     while (queue.length) {
+      if (!browser?.alive()) browser = await launch(name);
       const c = queue.shift();
+      if (!c) break; // other workers can empty the queue while the browser starts
       const t0 = Date.now();
       let b;
       const results = [];
       const ok = (n, cond, detail) => results.push({ n, cond: !!cond, detail });
-      if (!browser?.alive()) browser = await launch(name);
       try {
         b = await browser.session();
         await withTimeout(c.fn(b, ok), 90000, c.name);

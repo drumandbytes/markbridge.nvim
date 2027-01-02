@@ -1,6 +1,6 @@
 // More e2e cases: toolbar and shortcuts, blocks, rendering, conflicts, nvim-side events, remote resources.
 import http from 'node:http';
-import { sleep, MOD } from './driver.mjs';
+import { MOD } from './driver.mjs';
 import { add, start, md, html, until, settled, rect, frameRect, clickEnd, clickText, hover, pageHas, PNG } from './cases.mjs';
 
 const lines = fx => fx.lines();
