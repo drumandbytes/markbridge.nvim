@@ -82,7 +82,9 @@ add('save flush: refresh sends the typed words first', (b, ok) => md(b, ok, asyn
   await b.eval(() => { window.asked = []; const f = window.fetch; window.fetch = (u, o) => { window.asked.push(String(u).split('?')[0]); return f(u, o); }; });
   await sourcePanel(b); await b.type('FRESH'); await button(b, 'refresh');
   ok('the words reach nvim', await until(() => fx.text().includes('FRESH')), fx.lines());
-  const asked = await b.eval(() => window.asked.filter(u => u === '/edit' || u === '/refresh'));
+  const sent = () => b.eval(() => window.asked.filter(u => u === '/edit' || u === '/refresh'));
+  await until(async () => (await sent()).includes('/refresh'));
+  const asked = await sent();
   ok('before the reload is asked for', asked[0] === '/edit' && asked.includes('/refresh'), asked);
 }, DOC));
 
