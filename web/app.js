@@ -1631,6 +1631,7 @@
     if (best) best.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'center' });
   }
 
+  let serverTheme; // in memory too: storage may be blocked or fail to write
   async function poll() {
     let delay = 500;
     if (!pending && !inflight && !ghost && !rawEdit && !waiting.size && !srcDirty) {
@@ -1643,7 +1644,10 @@
         fails = 0;
         if (j.remote_css) remoteMode = j.remote_css;
         { const o = keep.get('markbridge-safari-edit'); safariEdit = o === null ? !!j.safari_edit : o === '1'; }
-        if (j.theme && j.theme !== keep.get('markbridge-server-theme')) { keep.set('markbridge-server-theme', j.theme); setMode(j.theme); }
+        if (j.theme && j.theme !== serverTheme) {
+          serverTheme = j.theme;
+          if (j.theme !== keep.get('markbridge-server-theme')) { keep.set('markbridge-server-theme', j.theme); setMode(j.theme); }
+        }
         if (!j.same && !pending && !rawEdit && !waiting.size && !srcDirty) {
           if (j.id !== bufId) { for (const k of Object.keys(css)) { delete css[k]; delete eds[cid(k)]; } shownSrc = null; depVer = {}; }
           tick = j.tick; bufId = j.id; lines = j.lines; name = j.name; ft = j.ft === 'html' ? 'html' : 'markdown';

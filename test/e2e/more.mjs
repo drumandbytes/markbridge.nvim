@@ -1,6 +1,6 @@
 // More e2e cases: toolbar and shortcuts, blocks, rendering, conflicts, nvim-side events, remote resources.
 import http from 'node:http';
-import { MOD } from './driver.mjs';
+import { MOD, sleep } from './driver.mjs';
 import { add, start, md, html, until, settled, rect, frameRect, clickEnd, clickText, hover, pageHas, PNG } from './cases.mjs';
 
 const lines = fx => fx.lines();
@@ -180,6 +180,17 @@ add('markdown: refresh, follow, theme command, scroll sync and a closed buffer',
   ok('closing the buffer stops the preview and the page reports it', await until(() => b.eval(() => /reconnecting|stopped/.test(document.getElementById('bar').textContent)), 9000), await b.eval(() => document.getElementById('bar').textContent));
   ok('the server is gone', await until(() => new Promise(res => http.get({ host: '127.0.0.1', port: fx.port, path: '/' }, () => res(false)).on('error', () => res(true)))));
 }, { 'doc.md': 'Para one\n\n' + Array.from({ length: 60 }, (_, i) => `filler paragraph ${i}`).join('\n\n') + '\n' }));
+
+add('markdown: blocked storage applies the server theme once, not on every poll', (b, ok) => md(b, ok, async fx => {
+  await b.eval(() => { Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new Error('blocked'); }; });
+  fx.ex('Markbridge theme dark');
+  ok('the server theme is still applied', await until(() => b.eval(() => document.documentElement.dataset.theme === 'dark'), 8000));
+  await settled(b);
+  const r = await para(b, 'Para one'); await b.click(r.x + 10, r.y + r.h / 2);
+  await b.eval(() => { window.held = document.activeElement; });
+  await sleep(1600);
+  ok('the page is not redrawn and keeps focus', await b.eval(() => window.held.isContentEditable && window.held.isConnected && document.activeElement === window.held));
+}, { 'doc.md': 'Para one\n' }));
 
 // ---- images and remote stylesheets -----------------------------------------------------------------
 add('images: remote and local images render in markdown, pasting saves and links one', (b, ok) => (async () => {
