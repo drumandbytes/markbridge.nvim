@@ -118,15 +118,17 @@ jobs:
       - run: npm ci
       - run: sudo safaridriver --enable
       - name: Safari end-to-end tests
+        id: e2e
         run: node test/e2e/run.mjs safari --part "$PART/3"
         env:
           PART: ${{ matrix.part }}
       - name: Keep the safaridriver logs
-        if: failure()
+        if: failure() || steps.e2e.outputs.safari_retried == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: safaridriver-logs-${{ matrix.part }}
           path: ~/Library/Logs/com.apple.WebDriver/
+          retention-days: 7
 
   zizmor:
     uses: drumandbytes/reusable-actions/.github/workflows/zizmor.yml@v1
