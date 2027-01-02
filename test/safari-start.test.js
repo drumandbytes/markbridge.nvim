@@ -10,7 +10,7 @@ const TIMEOUT = 'Could not create a session: The session timed out while connect
 // Each driver logs its arguments; the first STUB.fails session requests, over all drivers, are refused.
 const stub = `#!${process.execPath}
 const fs = require('fs'), log = __dirname + '/log';
-fs.appendFileSync(log, 'driver ' + process.argv.slice(2).join(' ') + '\\n');
+fs.appendFileSync(log, 'driver ' + process.pid + ' ' + process.argv.slice(2).join(' ') + '\\n');
 require('http').createServer((q, r) => {
   let value = null;
   if (q.method === 'POST' && q.url === '/session') {
@@ -26,17 +26,26 @@ async function start(t, fails, message = TIMEOUT) {
   const { launch, screenLocked } = await import('./e2e/driver.mjs');
   if (screenLocked()) return t.skip('the screen is locked');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-safaridriver-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'safaridriver'), stub, { mode: 0o755 });
-  const env = { ...process.env };
-  Object.assign(process.env, { SAFARIDRIVER: path.join(dir, 'safaridriver'), CI: 'true', STUB_FAILS: String(fails), STUB_MESSAGE: message });
+  const env = { SAFARIDRIVER: path.join(dir, 'safaridriver'), CI: 'true', STUB_FAILS: String(fails), STUB_MESSAGE: message };
+  const old = Object.keys(env).map(k => [k, process.env[k]]);
+  Object.assign(process.env, env);
   const logged = t.mock.method(console, 'log', () => {});
   let browser, error;
-  try { browser = await launch('safari'); } catch (e) { error = e.message; } finally { process.env = env; }
+  try { browser = await launch('safari'); } catch (e) { error = e.message; } finally {
+    for (const [k, v] of old) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
   await browser?.close();
   const log = fs.readFileSync(path.join(dir, 'log'), 'utf8').split('\n');
-  fs.rmSync(dir, { recursive: true, force: true });
   const drivers = log.filter(l => l.startsWith('driver '));
   assert.ok(drivers.every(l => l.endsWith('--diagnose')), drivers.join());
+  const alive = pid => { try { return process.kill(pid, 0); } catch { return false; } };
+  const pids = drivers.map(l => Number(l.split(' ')[1]));
+  // A driver left running would also keep this test file from exiting.
+  t.after(() => pids.filter(alive).forEach(pid => process.kill(pid)));
+  for (let i = 0; i < 40 && pids.some(alive); i++) await new Promise(r => setTimeout(r, 25));
+  assert.deepStrictEqual(pids.filter(alive), [], 'every driver is stopped');
   return { error, drivers: drivers.length, warnings: logged.mock.calls.map(c => c.arguments[0]).filter(l => l.startsWith('::warning::')) };
 }
 
