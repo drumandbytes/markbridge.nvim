@@ -92,7 +92,6 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           PART: ${{ matrix.part }}
-          E2E_SLOW: 2
 
   # Safari only exists on macOS. It runs through safaridriver, one case at a time, split over three runners.
   e2e-safari:
@@ -122,7 +121,6 @@ jobs:
         run: node test/e2e/run.mjs safari --part "$PART/3"
         env:
           PART: ${{ matrix.part }}
-          E2E_SLOW: 2
 
   zizmor:
     uses: drumandbytes/reusable-actions/.github/workflows/zizmor.yml@v1
