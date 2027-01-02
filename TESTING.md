@@ -13,13 +13,25 @@ protection of unsaved buffers, and retargeting. Both run in CI.
 headless Neovim, and checks the buffer and the files on disk. It covers editing, the block
 menu, tables, lists, conflicts and Resolve, images, remote and local stylesheets, HTML
 files, the pane layout, the markdown source panel, following links and the Safari editing
-switch. It runs about 440 checks per browser. CI runs it for Chromium and Firefox on Linux (`e2e`) and for Safari on macOS (`e2e-safari`), both part of the required check; Brave stays local.
+switch. It runs about 440 checks per browser. CI runs it for Chromium and Firefox on Linux (`e2e`, two parts each) and for Safari on macOS (`e2e-safari`, three parts), all part of the required check; Brave stays local. A newer push to a pull request cancels the run in progress.
 
 ```sh
 npm ci
 npm run e2e                           # every browser that is installed
 npm run e2e -- firefox --only layout  # one browser, cases whose name contains "layout"
+npm run e2e -- safari --part 2/3      # every third case, starting at the second, as CI runs it
 ```
+
+Each run ends with the 15 slowest cases. Chromium and Firefox start one browser per job (`--jobs`, by default half the CPUs, at most 4) and give every case a fresh private context, with its own storage and tabs. Safari has no private contexts over WebDriver and one keyboard focus: it runs one case at a time, each in a new automation session. A run fails if it ran no cases, and with `--part` also if the browser is not installed.
+
+### Writing a case
+
+Wait for the thing you need, not for a time:
+
+- `until(fn)` polls until `fn` is truthy.
+- `settled(b)` waits until a poll of the page finds nothing new: every edit has reached nvim and the page is drawn from its buffer. It cannot finish while a raw-source editor or an empty new block is open.
+- A fixed `sleep` is only for checking that something does *not* happen (a click opens no tab), or for a pause that is part of the scenario.
+- A case that fails now and then gets its cause fixed, not a longer timeout or a retry.
 
 - **Chromium:** Brave or Chrome is found in the usual places; set `BRAVE` to point at another.
 - **Firefox:** set `FIREFOX` to a binary, or install a throwaway one and set `FIREFOX_DIR`:
@@ -27,6 +39,8 @@ npm run e2e -- firefox --only layout  # one browser, cases whose name contains "
 - **Safari:** run `sudo safaridriver --enable` once and tick *Allow remote automation* in
   Safari's Develop menu. Quit Safari and `pkill safaridriver` before a run if a previous
   one was interrupted: a stale session loses localStorage and fails the "remembered" cases.
+  Keep the screen unlocked and leave the window alone: with no keyboard focus, typing and saving
+  fail. A run with a locked screen stops and says so.
 - `E2E_SLOW=3` multiplies every wait for a slow machine. `E2E_DEBUG=1` shows Neovim's output.
   `--shots DIR` saves a screenshot per case.
 
