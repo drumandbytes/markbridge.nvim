@@ -84,5 +84,5 @@ All requests except the static files need the session token in an `X-Token` head
 - `npm test`: the conversion logic under jsdom, with unedited round trips for every supported construct.
 - `nvim --headless -u NONE -l test/merge_spec.lua`: the merge.
 - `nvim --headless -u NONE -l test/server_spec.lua`: the server end to end against a real buffer, with curl.
-- `npm run e2e`: about 180 checks per browser in real browsers against a real headless Neovim (Chromium, Firefox, Safari), and `test/e2e/docker.sh` for the same on Linux. See `TESTING.md`.
+- `npm run e2e`: about 440 checks per browser in real browsers against a real headless Neovim (Chromium, Firefox, Safari), and `test/e2e/docker.sh` for the same on Linux. See `TESTING.md`.
 - `TESTING.md` also has what is still checked by hand.
