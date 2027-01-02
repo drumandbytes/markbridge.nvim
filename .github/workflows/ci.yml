@@ -121,6 +121,12 @@ jobs:
         run: node test/e2e/run.mjs safari --part "$PART/3"
         env:
           PART: ${{ matrix.part }}
+      - name: Keep the safaridriver logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: safaridriver-logs-${{ matrix.part }}
+          path: ~/Library/Logs/com.apple.WebDriver/
 
   zizmor:
     uses: drumandbytes/reusable-actions/.github/workflows/zizmor.yml@v1
