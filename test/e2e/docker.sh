@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 args=("$@"); [ ${#args[@]} -eq 0 ] && args=(brave firefox)
 docker build -q -t markbridge-e2e -f test/e2e/Dockerfile test/e2e >/dev/null
-docker run --rm -e E2E_SLOW=3 -v "$PWD":/src:ro markbridge-e2e bash -c '
+docker run --rm -v "$PWD":/src:ro markbridge-e2e bash -c '
   set -e
   cp -r /src/. /app && cd /app && rm -rf node_modules
   npm ci --silent && npm i --no-save --silent puppeteer-core

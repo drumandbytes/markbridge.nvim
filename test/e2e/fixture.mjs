@@ -19,7 +19,7 @@ export async function fixture(files, { open, ft = 'markdown', config = '' }) {
 require('markbridge').setup { port = 0, open = function(u) local f = io.open('${urlFile}', 'w') f:write(u) f:close() end ${config} }
 vim.cmd.edit('${join(dir, open)}') vim.bo.filetype = '${ft}' require('markbridge').start()`);
   const nvim = spawn('nvim', ['--headless', '--listen', sock, '-u', 'NONE', '-S', join(dir, '.init.lua')], { stdio: process.env.E2E_DEBUG ? 'inherit' : 'ignore' });
-  for (let i = 0; i < 80 * (Number(process.env.E2E_SLOW) || 1) && !existsSync(urlFile); i++) await sleep(100);
+  for (let i = 0; i < 80 && !existsSync(urlFile); i++) await sleep(100);
   if (!existsSync(urlFile)) { nvim.kill(); throw new Error('nvim did not start the preview'); }
   const url = readFileSync(urlFile, 'utf8');
   const expr = e => execFileSync('nvim', ['--server', sock, '--remote-expr', e]).toString();

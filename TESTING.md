@@ -42,7 +42,7 @@ Wait for the thing you need, not for a time:
   Keep the screen unlocked and leave the window alone: with no keyboard focus, typing and saving
   fail. A run with a locked screen stops and says so. A run also warns when Safari loses `localStorage`
   between script calls; its failures are then not to be trusted.
-- `E2E_SLOW=3` multiplies every wait for a slow machine. `E2E_DEBUG=1` shows Neovim's output.
+- `E2E_DEBUG=1` shows Neovim's output.
   `--shots DIR` saves a screenshot per case.
 
 ### Linux

@@ -64,9 +64,7 @@ export const HTML = `<!DOCTYPE html>
 export const FILES = { 'p.html': HTML, 'a.css': '@import "base.css";\nh1{color:red}\n', 'base.css': 'p{font-size:20px}\n' };
 export const PNG = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 252, 207, 192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
 
-// E2E_SLOW=3 stretches every wait: a container with one CPU runs the browser and nvim about as fast as a tired laptop
-export const SLOW = Number(process.env.E2E_SLOW) || 1;
-export const until = async (fn, ms = 5000) => { ms *= SLOW; const t = Date.now(); for (;;) { try { const v = await fn(); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(80); } };
+export const until = async (fn, ms = 5000) => { const t = Date.now(); for (;;) { try { const v = await fn(); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(80); } };
 
 // ---- helpers over the driver -------------------------------------------------------------------
 // Resolves once a poll that starts from now on finds nothing new. The page polls only when no edit is typed,
@@ -90,8 +88,8 @@ export const settled = async (b, ms = 5000) => {
       window.mbPolls.add(w);
       setTimeout(() => { window.mbPolls.delete(w); res(false); }, limit);
     });
-  }, ms * SLOW);
-  if (!done) throw new Error(`the page did not settle within ${ms * SLOW}ms`);
+  }, ms);
+  if (!done) throw new Error(`the page did not settle within ${ms}ms`);
 };
 export const rect = (b, sel) => b.eval(s => { const e = document.querySelector(s); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel);
 // The frame reloads after an edit; retry until the element exists in the new document.
