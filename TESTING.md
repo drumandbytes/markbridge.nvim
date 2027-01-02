@@ -24,15 +24,6 @@ npm run e2e -- safari --part 2/3      # every third case, starting at the second
 
 Each run ends with the 15 slowest cases. Chromium and Firefox start one browser per job (`--jobs`, by default half the CPUs, at most 4) and give every case a fresh private context, with its own storage and tabs. Safari has no private contexts over WebDriver and one keyboard focus: it runs one case at a time, each in a new automation session. A run fails if it ran no cases, and with `--part` also if the browser is not installed.
 
-### Writing a case
-
-Wait for the thing you need, not for a time:
-
-- `until(fn)` polls until `fn` is truthy.
-- `settled(b)` waits until a poll of the page finds nothing new: every edit has reached nvim and the page is drawn from its buffer. It cannot finish while a raw-source editor or an empty new block is open.
-- A fixed `sleep` is only for checking that something does *not* happen (a click opens no tab), or for a pause that is part of the scenario.
-- A case that fails now and then gets its cause fixed, not a longer timeout or a retry.
-
 - **Chromium:** Brave or Chrome is found in the usual places; set `BRAVE` to point at another.
 - **Firefox:** set `FIREFOX` to a binary, or install a throwaway one and set `FIREFOX_DIR`:
   `npx @puppeteer/browsers install firefox@stable --path DIR`.
@@ -44,6 +35,15 @@ Wait for the thing you need, not for a time:
   between script calls; its failures are then not to be trusted.
 - `E2E_DEBUG=1` shows Neovim's output.
   `--shots DIR` saves a screenshot per case.
+
+### Writing a case
+
+Wait for the thing you need, not for a time:
+
+- `until(fn)` polls until `fn` is truthy.
+- `settled(b)` waits until a poll of the page finds nothing new: every edit has reached nvim and the page is drawn from its buffer. It cannot finish while a raw-source editor or an empty new block is open.
+- A fixed `sleep` is only for checking that something does *not* happen (a click opens no tab), or for a pause that is part of the scenario.
+- A case that fails now and then gets its cause fixed, not a longer timeout or a retry.
 
 ### Linux
 
