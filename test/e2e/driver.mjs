@@ -96,10 +96,10 @@ const slowLaunch = e => e.message.includes('session not created') && e.message.i
 
 async function safariBrowser() {
   if (screenLocked()) throw new Error('the screen is locked, and Safari cannot be driven then: unlock it and run again');
-  // SAFARIDRIVER points the tests of this start-up at a stand-in.
   const start = async () => {
     const port = 4400 + Math.floor(Math.random() * 400);
     // --diagnose logs to ~/Library/Logs/com.apple.WebDriver/, which CI uploads when the job fails
+    // SAFARIDRIVER: a stand-in for test/safari-start.test.js
     const drv = spawn(process.env.SAFARIDRIVER || '/usr/bin/safaridriver', ['-p', String(port), ...(process.env.CI ? ['--diagnose'] : [])], { stdio: 'ignore' });
     const base = `http://127.0.0.1:${port}`;
     let up = false;
@@ -109,9 +109,15 @@ async function safariBrowser() {
   };
   const probe = async () => {
     const d = await start();
-    try { return { ...d, storageLost: await losesStorage(d.drv, d.base) }; } catch (e) { d.drv.kill(); throw e; }
+    try { return { ...d, storageLost: await losesStorage(d.drv, d.base) }; } catch (e) {
+      // Safari allows one session at a time: let this driver exit before another starts.
+      const gone = new Promise(r => d.drv.once('exit', r));
+      d.drv.kill();
+      await Promise.race([gone, sleep(2000)]);
+      throw e;
+    }
   };
-  // A CI runner's first Safari launch can outlast safaridriver's wait. That one error gets one more driver, here only.
+  // A CI runner's first Safari launch can outlast safaridriver's wait: retry that one error once, with a new driver.
   const { drv, base, storageLost } = await probe().catch(e => {
     if (!slowLaunch(e)) throw e;
     console.log(`::warning::Safari did not start, trying once more with a new safaridriver: ${e.message.replace(/\s+/g, ' ')}`);
