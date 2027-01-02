@@ -7,10 +7,12 @@ const path = require('node:path');
 
 const TIMEOUT = 'Could not create a session: The session timed out while connecting to a Safari instance.';
 
-// Each driver logs its arguments; the first STUB.fails session requests, over all drivers, are refused.
+// Each driver logs its pid and arguments; the first STUB_FAILS session requests, over all drivers, are refused.
 const stub = `#!${process.execPath}
 const fs = require('fs'), log = __dirname + '/log';
 fs.appendFileSync(log, 'driver ' + process.pid + ' ' + process.argv.slice(2).join(' ') + '\\n');
+// Slow to stop, so that a second driver started without the wait shows up in the log before 'stopped'.
+process.on('SIGTERM', () => setTimeout(() => { fs.appendFileSync(log, 'stopped\\n'); process.exit(); }, 100));
 require('http').createServer((q, r) => {
   let value = null;
   if (q.method === 'POST' && q.url === '/session') {
@@ -40,14 +42,15 @@ async function start(t, fails, message = TIMEOUT) {
   const log = fs.readFileSync(path.join(dir, 'log'), 'utf8').split('\n');
   const output = fs.existsSync(env.GITHUB_OUTPUT) ? fs.readFileSync(env.GITHUB_OUTPUT, 'utf8') : '';
   const drivers = log.filter(l => l.startsWith('driver '));
-  assert.ok(drivers.every(l => l.endsWith('--diagnose')), drivers.join());
   const alive = pid => { try { return process.kill(pid, 0); } catch { return false; } };
   const pids = drivers.map(l => Number(l.split(' ')[1]));
   // A driver left running would also keep this test file from exiting.
   t.after(() => pids.filter(alive).forEach(pid => process.kill(pid)));
+  assert.ok(drivers.every(l => l.endsWith('--diagnose')), drivers.join());
   for (let i = 0; i < 40 && pids.some(alive); i++) await new Promise(r => setTimeout(r, 25));
   assert.deepStrictEqual(pids.filter(alive), [], 'every driver is stopped');
-  return { error, output, drivers: drivers.length, warnings: logged.mock.calls.map(c => c.arguments[0]).filter(l => l.startsWith('::warning::')) };
+  const order = log.map(l => l.split(' ')[0]).filter(w => w === 'driver' || w === 'stopped');
+  return { error, output, order, drivers: drivers.length, warnings: logged.mock.calls.map(c => c.arguments[0]).filter(l => l.startsWith('::warning::')) };
 }
 
 test('a slow first Safari launch gets one more driver, with a warning', async t => {
@@ -55,6 +58,7 @@ test('a slow first Safari launch gets one more driver, with a warning', async t 
   if (!r) return;
   assert.strictEqual(r.error, undefined);
   assert.strictEqual(r.drivers, 2);
+  assert.deepStrictEqual(r.order.slice(0, 3), ['driver', 'stopped', 'driver']);
   assert.strictEqual(r.warnings.length, 1);
   assert.strictEqual(r.output, 'safari_retried=true\n');
   assert.match(r.warnings[0], /timed out while connecting/);
@@ -64,6 +68,8 @@ test('a second slow launch fails, without the setup advice', async t => {
   const r = await start(t, 2);
   if (!r) return;
   assert.strictEqual(r.drivers, 2);
+  assert.strictEqual(r.warnings.length, 1);
+  assert.strictEqual(r.output, 'safari_retried=true\n');
   assert.match(r.error, /timed out while connecting/);
   assert.doesNotMatch(r.error, /--enable/);
 });

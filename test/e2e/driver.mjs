@@ -98,7 +98,7 @@ async function safariBrowser() {
   if (screenLocked()) throw new Error('the screen is locked, and Safari cannot be driven then: unlock it and run again');
   const start = async () => {
     const port = 4400 + Math.floor(Math.random() * 400);
-    // --diagnose logs to ~/Library/Logs/com.apple.WebDriver/, which CI uploads when the job fails or a launch was retried
+    // --diagnose logs to ~/Library/Logs/com.apple.WebDriver/, which ci.yml uploads
     // SAFARIDRIVER: a stand-in for test/safari-start.test.js
     const drv = spawn(process.env.SAFARIDRIVER || '/usr/bin/safaridriver', ['-p', String(port), ...(process.env.CI ? ['--diagnose'] : [])], { stdio: 'ignore' });
     const base = `http://127.0.0.1:${port}`;
@@ -111,9 +111,9 @@ async function safariBrowser() {
     const d = await start();
     try { return { ...d, storageLost: await losesStorage(d.drv, d.base) }; } catch (e) {
       // Safari allows one session at a time: let this driver exit before another starts.
-      const gone = new Promise(r => d.drv.once('exit', r));
+      const gone = d.drv.exitCode !== null || d.drv.signalCode !== null || new Promise(r => d.drv.once('exit', r));
       d.drv.kill();
-      await Promise.race([gone, sleep(2000)]);
+      await Promise.race([gone, new Promise(r => setTimeout(r, 2000).unref())]);
       throw e;
     }
   };
