@@ -4,6 +4,7 @@
 //   move/click(x, y)   viewport coordinates; click takes a count (2 = double click)
 //   drag(x1, y1, x2, y2)   press, move in steps, release
 //   type(text), press('Control+End')
+import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -97,7 +98,20 @@ async function safariBrowser() {
   let up = false;
   for (let i = 0; i < 400 && !up; i++) { try { up = (await fetch(base + '/status')).ok; } catch {} if (!up) await sleep(25); }
   if (!up) { drv.kill(); throw new Error('safaridriver did not start'); }
-  return { session: () => safariSession(base), alive: () => drv.exitCode === null, close: () => drv.kill() };
+  const storageLost = await losesStorage(base);
+  if (storageLost) console.log('! Safari is losing localStorage between script calls: the page then redraws on every poll, so focus and\n  "remembered" cases fail. Quit Safari, run `pkill safaridriver`, and run again.');
+  return { session: () => safariSession(base), alive: () => drv.exitCode === null, close: () => drv.kill(), storageLost };
+}
+
+async function losesStorage(base) {
+  const srv = createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<p>storage check</p>'); }).listen(0, '127.0.0.1');
+  let b;
+  try {
+    b = await safariSession(base);
+    await b.open(`http://127.0.0.1:${srv.address().port}/`);
+    await b.eval(() => localStorage.setItem('mb-check', '1'));
+    return (await b.eval(() => localStorage.getItem('mb-check'))) !== '1';
+  } finally { await b?.close(); srv.closeAllConnections(); srv.close(); }
 }
 
 async function safariSession(base) {

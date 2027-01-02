@@ -48,7 +48,8 @@ async function worker(name, queue, tally) {
       // one write per case, so that parallel workers do not interleave
       console.log([`${fails.length ? '✖' : '✔'} ${c.name} (${results.length - fails.length}/${results.length}) ${s.toFixed(1)}s`,
         ...fails.map(f => `    ✖ ${f.n}${f.detail !== undefined ? '\n      ' + (typeof f.detail === 'string' ? f.detail : JSON.stringify(f.detail)).slice(0, 400) : ''}`),
-        ...(fails.length && name === 'safari' && screenLocked() ? ['    ✖ the screen is locked: Safari cannot be driven then, so this is not a test result'] : [])].join('\n'));
+        ...(fails.length && name === 'safari' && screenLocked() ? ['    ✖ the screen is locked: Safari cannot be driven then, so this is not a test result'] : []),
+        ...(fails.length && browser.storageLost ? ['    ! Safari is losing localStorage (see the top of this run): this may not be a real failure'] : [])].join('\n'));
     }
   } finally { await browser?.close(); }
 }
